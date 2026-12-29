@@ -86,9 +86,13 @@ function appendToSheet(data) {
   if (sheet.getLastRow() === 0) {
     sheet.appendRow([
       'Waktu Daftar', 'No. Registrasi', 'Kode Akses', 'Status',
-      'Nama Siswa', 'NIK Siswa', 'NISN', 'TTL', 'Jenis Kelamin',
-      'Alamat', 'Nama Ayah', 'HP Ayah', 'Nama Ibu', 'HP Ibu',
-      'Asal TK/RA/PAUD', 'Tahun Lulus', 'Catatan'
+      'Nama Siswa', 'NIK Siswa', 'NISN', 'TTL', 'Jenis Kelamin', 'Agama',
+      'Alamat Lengkap', 'RT/RW', 'Desa/Kelurahan', 'Kecamatan', 'Kabupaten/Kota', 'Provinsi', 'Kode Pos',
+      'Nama Ayah', 'NIK Ayah', 'Pendidikan Ayah', 'Pekerjaan Ayah', 'HP Ayah',
+      'Nama Ibu', 'NIK Ibu', 'Pendidikan Ibu', 'Pekerjaan Ibu', 'HP Ibu',
+      'Nama Wali', 'Hubungan Wali', 'HP Wali',
+      'Asal TK/RA/PAUD', 'NPSN Asal', 'Alamat Sekolah Asal', 'Tahun Lulus', 'Catatan',
+      'Link Akta Kelahiran', 'Link Kartu Keluarga', 'Link KTP Ayah', 'Link KTP Ibu', 'Link Pas Foto', 'Link Ijazah/SKL TK'
     ]);
   }
 
@@ -102,14 +106,38 @@ function appendToSheet(data) {
     "'" + (data.student_nisn || ''),
     (data.birth_place || '') + ', ' + (data.birth_date || ''),
     data.gender || '',
+    data.religion || '',
     data.address || '',
+    data.rt_rw || '',
+    data.village || '',
+    data.district || '',
+    data.city || '',
+    data.province || '',
+    "'" + (data.postal_code || ''),
     data.father_name || '',
+    "'" + (data.father_nik || ''),
+    data.father_education || '',
+    data.father_job || '',
     "'" + (data.father_phone || ''),
     data.mother_name || '',
+    "'" + (data.mother_nik || ''),
+    data.mother_education || '',
+    data.mother_job || '',
     "'" + (data.mother_phone || ''),
+    data.guardian_name || '',
+    data.guardian_relation || '',
+    "'" + (data.guardian_phone || ''),
     data.origin_school || '',
+    "'" + (data.origin_npsn || ''),
+    data.origin_address || '',
     data.graduation_year || '',
-    data.education_notes || ''
+    data.education_notes || '',
+    data.doc_akta_url || '',
+    data.doc_kk_url || '',
+    data.doc_ktp_ayah_url || '',
+    data.doc_ktp_ibu_url || '',
+    data.doc_pas_foto_url || '',
+    data.doc_ijazah_tk_url || ''
   ]);
 }
 
