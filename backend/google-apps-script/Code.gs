@@ -85,7 +85,7 @@ function appendToSheet(data) {
 
   if (sheet.getLastRow() === 0) {
     sheet.appendRow([
-      'Waktu Daftar', 'No. Registrasi', 'Kode Akses', 'Status',
+      'Waktu Daftar', 'No. Registrasi', 'Kode Akses', 'Status', 'Program Kelas',
       'Nama Siswa', 'NIK Siswa', 'NISN', 'TTL', 'Jenis Kelamin', 'Agama',
       'Alamat Lengkap', 'RT/RW', 'Desa/Kelurahan', 'Kecamatan', 'Kabupaten/Kota', 'Provinsi', 'Kode Pos',
       'Nama Ayah', 'NIK Ayah', 'Pendidikan Ayah', 'Pekerjaan Ayah', 'HP Ayah',
@@ -101,6 +101,7 @@ function appendToSheet(data) {
     data.registration_no || '',
     data.access_code || '',
     data.status || 'Menunggu Verifikasi',
+    data.program_class || 'Kelas Reguler',
     data.student_name || '',
     "'" + (data.student_nik || ''),
     "'" + (data.student_nisn || ''),
