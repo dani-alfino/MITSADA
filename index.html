@@ -627,17 +627,22 @@ async function sha256Hex(text) {
   return text;
 }
 
-async function forwardToGAS(gasUrl, payload) {
+async function forwardToGAS(gasUrl, payload, timeoutMs = 15000) {
   if (!gasUrl || !gasUrl.startsWith('http')) return null;
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   try {
     const res = await fetch(gasUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload),
+      signal: ctrl ? ctrl.signal : undefined,
     });
     return await res.json();
   } catch {
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -759,23 +764,6 @@ const API = async (endpoint, opts = {}) => {
         throw new Error(`Ukuran ${label} melebihi batas maksimal 5 MB.`);
       }
       const { dataUrl, base64 } = await readFileAsBase64(file);
-      let driveUrl = '';
-      let driveFileId = '';
-      if (gasUrl) {
-        const gasRes = await forwardToGAS(gasUrl, {
-          action: 'upload_file',
-          registration_no: regNo,
-          student_name: d.student_name || '',
-          doc_type: field,
-          file_name: file.name,
-          mime_type: inferDocumentMime(file),
-          base64_data: base64,
-        });
-        if (gasRes && gasRes.ok) {
-          driveUrl = gasRes.storage_url || '';
-          driveFileId = gasRes.drive_file_id || '';
-        }
-      }
       savedDocs.push({
         doc_type: field,
         label,
@@ -783,10 +771,11 @@ const API = async (endpoint, opts = {}) => {
         stored_name: `${regNo}_${field}.${ext || (inferDocumentMime(file) === 'application/pdf' ? 'pdf' : 'jpg')}`,
         mime_type: inferDocumentMime(file),
         file_size: file.size,
-        // Simpan preview hanya jika ukuran kecil (< 350KB) agar localStorage tidak penuh
-        data_url: file.size <= 350 * 1024 ? dataUrl : '',
-        drive_url: driveUrl,
-        drive_file_id: driveFileId,
+        // Simpan preview hanya jika ukuran kecil (< 250KB) agar localStorage tidak penuh
+        data_url: file.size <= 250 * 1024 ? dataUrl : '',
+        drive_url: '',
+        drive_file_id: '',
+        _base64: gasUrl ? base64 : '',
       });
     }
 
@@ -798,7 +787,7 @@ const API = async (endpoint, opts = {}) => {
       status: 'Menunggu Verifikasi',
       admin_note: 'Pendaftaran telah diterima sistem dan sedang menunggu pemeriksaan dokumen oleh panitia.',
       data: d,
-      documents: savedDocs,
+      documents: savedDocs.map(({ _base64, ...rest }) => rest),
       created_at: now,
       updated_at: now,
     };
@@ -811,21 +800,60 @@ const API = async (endpoint, opts = {}) => {
       saveDB(db);
     }
 
+    // Sinkronisasi ke Google Drive & Google Sheet berjalan di latar belakang
+    // agar bukti pendaftaran langsung tampil tanpa menunggu upload selesai/timeout.
     if (gasUrl) {
-      const docUrls = {};
-      for (const sd of savedDocs) {
-        docUrls[`doc_${sd.doc_type}_url`] = sd.drive_url || `Lokal: ${sd.original_name}`;
-      }
-      await forwardToGAS(gasUrl, {
-        action: 'log_registration',
-        data: {
-          ...d,
-          registration_no: regNo,
-          access_code: accessCode,
-          status: record.status,
-          ...docUrls,
-        },
-      });
+      const bgDocs = savedDocs.map(doc => ({ ...doc }));
+      const bgRecordId = record.id;
+      const bgData = { ...d };
+      setTimeout(async () => {
+        try {
+          const docUrls = {};
+          for (const sd of bgDocs) {
+            let finalUrl = '';
+            let finalFileId = '';
+            if (sd._base64) {
+              const gasRes = await forwardToGAS(gasUrl, {
+                action: 'upload_file',
+                registration_no: regNo,
+                student_name: bgData.student_name || '',
+                doc_type: sd.doc_type,
+                file_name: sd.original_name,
+                mime_type: sd.mime_type,
+                base64_data: sd._base64,
+              }, 25000);
+              if (gasRes && gasRes.ok) {
+                finalUrl = gasRes.storage_url || '';
+                finalFileId = gasRes.drive_file_id || '';
+              }
+            }
+            docUrls[`doc_${sd.doc_type}_url`] = finalUrl || `Lokal: ${sd.original_name}`;
+            if (finalUrl) {
+              const freshDb = loadDB();
+              const target = (freshDb.registrations || []).find(r => r.id === bgRecordId);
+              const tDoc = target?.documents?.find(x => x.doc_type === sd.doc_type);
+              if (tDoc) {
+                tDoc.drive_url = finalUrl;
+                tDoc.drive_file_id = finalFileId;
+                try { saveDB(freshDb); } catch (_) {}
+              }
+            }
+          }
+          await forwardToGAS(gasUrl, {
+            action: 'log_registration',
+            data: {
+              ...bgData,
+              registration_no: regNo,
+              access_code: accessCode,
+              status: record.status,
+              ...docUrls,
+            },
+          }, 20000);
+          if (STATE.isAdmin) {
+            STATE.registrations = loadDB().registrations || [];
+          }
+        } catch (_) {}
+      }, 50);
     }
 
     return {
@@ -2659,7 +2687,7 @@ function viewDaftar() {
         `).join('')}
       </div>
 
-      <form id="ppdb-form" onsubmit="submitRegistration(event)" class="card-soft p-6 sm:p-8 space-y-6">
+      <form id="ppdb-form" novalidate onsubmit="submitRegistration(event)" class="card-soft p-6 sm:p-8 space-y-6">
         <!-- TAHAP 1 -->
         <div data-step="1" class="space-y-4">
           <h2 class="font-heading font-bold text-lg text-primary border-b pb-3">Tahap 1: Data Calon Siswa</h2>
@@ -2881,10 +2909,28 @@ function moveStep(delta) {
     for (const inp of inputs) {
       if (!inp.checkValidity()) { inp.reportValidity(); return; }
     }
+    if (STATE.formStep === 1 && form.student_nik) {
+      const snik = form.student_nik.value.replace(/\D/g, '');
+      if (snik.length !== 16) {
+        form.student_nik.focus();
+        showToast('NIK calon siswa harus tepat 16 digit angka.', 'error');
+        return;
+      }
+    }
     if (STATE.formStep === 2) {
+      if (form.father_nik && form.father_nik.value.replace(/\D/g, '').length !== 16) {
+        form.father_nik.focus();
+        showToast('NIK Ayah harus tepat 16 digit angka.', 'error');
+        return;
+      }
+      if (form.mother_nik && form.mother_nik.value.replace(/\D/g, '').length !== 16) {
+        form.mother_nik.focus();
+        showToast('NIK Ibu harus tepat 16 digit angka.', 'error');
+        return;
+      }
       const idPhone = /^(\+62|62|0)8[1-9][0-9]{6,11}$/;
       const fp = form.father_phone.value.replace(/[\s-]/g,'');
-      if (!idPhone.test(fp)) { showToast('Format Nomor HP/WA Orang Tua harus format Indonesia (contoh: 081234567890).', 'error'); return; }
+      if (!idPhone.test(fp)) { form.father_phone.focus(); showToast('Format Nomor HP/WA Orang Tua harus format Indonesia (contoh: 081234567890).', 'error'); return; }
     }
   }
   STATE.formStep = Math.max(1, Math.min(4, STATE.formStep + delta));
@@ -2926,20 +2972,68 @@ function capturePpdbPhotoIntoInput(camInput, targetId) {
 
 async function submitRegistration(e) {
   e.preventDefault();
+  const form = e.target;
+  const errBoxId = 'ppdb-submit-error';
+  const showSubmitError = (msg) => {
+    let box = document.getElementById(errBoxId);
+    if (!box) {
+      box = document.createElement('div');
+      box.id = errBoxId;
+      box.className = 'p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2';
+      form.insertBefore(box, form.lastElementChild);
+    }
+    box.innerHTML = `<span>⚠️ ${esc(msg)}</span>`;
+    box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    showToast(msg, 'error');
+  };
+  const oldBox = document.getElementById(errBoxId);
+  if (oldBox) oldBox.remove();
+
+  // Validasi semua tahap (1-4) agar tidak gagal diam-diam karena input tersembunyi
+  for (let step = 1; step <= 4; step++) {
+    const stepDiv = form.querySelector(`[data-step="${step}"]`);
+    if (!stepDiv) continue;
+    const inputs = stepDiv.querySelectorAll('input, select, textarea');
+    for (const inp of inputs) {
+      if (!inp.checkValidity()) {
+        if (STATE.formStep !== step) {
+          STATE.formStep = step;
+          form.querySelectorAll('[data-step]').forEach(el => {
+            el.classList.toggle('hidden', Number(el.dataset.step) !== STATE.formStep);
+          });
+          document.querySelectorAll('[data-step-box]').forEach(box => {
+            const n = Number(box.dataset.stepBox);
+            const circle = box.querySelector('.step-circle');
+            if (circle) circle.className = `step-circle w-9 h-9 rounded-full flex items-center justify-center font-heading font-bold text-sm transition ${n<=STATE.formStep?'bg-primary text-white':'bg-muted text-slate-500'}`;
+          });
+          document.getElementById('btn-prev')?.classList.toggle('hidden', STATE.formStep === 1);
+          document.getElementById('btn-next')?.classList.toggle('hidden', STATE.formStep === 4);
+          document.getElementById('btn-submit')?.classList.toggle('hidden', STATE.formStep !== 4);
+        }
+        setTimeout(() => { try { inp.focus(); inp.reportValidity(); } catch (_) {} }, 60);
+        showSubmitError(`Mohon lengkapi kolom wajib di Tahap ${step} terlebih dahulu.`);
+        return;
+      }
+    }
+  }
+
   const btn = document.getElementById('btn-submit');
   btn.disabled = true;
   btn.textContent = 'Mengirim...';
   try {
-    const fd = new FormData(e.target);
+    const fd = new FormData(form);
     fd.append('csrf_token', STATE.csrfToken);
     const res = await API('register', { method: 'POST', body: fd });
+    const freshDb = loadDB();
+    STATE.registrations = Array.isArray(freshDb.registrations) ? freshDb.registrations : [];
+    STATE.registeredCount = STATE.registrations.length;
     STATE.lastReceipt = res.receipt;
-    STATE.registeredCount++;
     STATE.formStep = 1;
-    showToast('Pendaftaran berhasil! Simpan nomor registrasi Anda.');
+    showToast('Pendaftaran berhasil! Bukti pendaftaran telah dibuat.');
     render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch (err) {
-    showToast(err.message, 'error');
+    showSubmitError(err?.message || 'Terjadi kesalahan saat mengirim pendaftaran.');
     btn.disabled = false;
     btn.textContent = 'Kirim Pendaftaran';
   }
@@ -3093,7 +3187,9 @@ function viewAdminDashboard() {
   const user = STATE.currentUser || { username: 'admin', full_name: 'Administrator', role: 'admin' };
   const role = user.role || 'admin';
   const isSuper = role === 'superadmin';
-  const pendingRegs = STATE.registrations.filter(r => r.status === 'Menunggu Verifikasi').length;
+  const freshRegs = (loadDB().registrations || []);
+  STATE.registrations = freshRegs;
+  const pendingRegs = freshRegs.filter(r => r.status === 'Menunggu Verifikasi').length;
   const pendingPrestasi = (loadPrestasiState().records || []).filter(r => r.status === 'Menunggu').length;
   const pendingKegiatan = loadKegiatanRegs().filter(r => r.status === 'Menunggu Verifikasi').length;
 
@@ -3201,6 +3297,45 @@ function adminOverviewHTML() {
   ];
   return `
     <div class="space-y-4">
+      <!-- Notifikasi Pendaftar Baru (PPDB & Pendaftaran Kegiatan) -->
+      ${(() => {
+        const waitPpdb = count('Menunggu Verifikasi');
+        const waitKeg = (typeof loadKegiatanRegs === 'function' ? loadKegiatanRegs() : []).filter(x => x.status === 'Menunggu Verifikasi').length;
+        if (waitPpdb === 0 && waitKeg === 0) return '';
+        return `
+          <div class="grid grid-cols-1 ${waitPpdb > 0 && waitKeg > 0 ? 'md:grid-cols-2' : ''} gap-3">
+            ${waitPpdb > 0 ? `
+              <div class="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 via-white to-amber-50/70 px-4 py-3 flex items-center justify-between gap-3 shadow-xs">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-9 h-9 rounded-xl bg-amber-400 text-amber-950 flex items-center justify-center shrink-0"><i data-lucide="bell-ring" class="w-4 h-4"></i></div>
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold text-amber-950">Notifikasi Pendaftar PPDB Baru</div>
+                    <div class="text-[11px] text-amber-900/80"><strong>${waitPpdb}</strong> pendaftar sedang <strong>Menunggu Verifikasi</strong>.</div>
+                  </div>
+                </div>
+                <button type="button" onclick="STATE.adminFilter='Menunggu Verifikasi'; render();" class="shrink-0 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer">
+                  <span>Lihat</span> <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            ` : ''}
+            ${waitKeg > 0 ? `
+              <div class="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 via-white to-orange-50/70 px-4 py-3 flex items-center justify-between gap-3 shadow-xs">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-9 h-9 rounded-xl bg-orange-500 text-white flex items-center justify-center shrink-0"><i data-lucide="calendar-check-2" class="w-4 h-4"></i></div>
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold text-orange-950">Notifikasi Pendaftaran Kegiatan</div>
+                    <div class="text-[11px] text-orange-900/80"><strong>${waitKeg}</strong> pendaftar kegiatan <strong>Menunggu Verifikasi</strong>.</div>
+                  </div>
+                </div>
+                <button type="button" onclick="STATE.kegiatanFilter='Menunggu Verifikasi'; selectAdminTab('kegiatan');" class="shrink-0 px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer">
+                  <span>Kelola</span> <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      })()}
+
       <!-- 1 Baris Statistik ke Kanan dengan Warna Berbeda -->
       <div class="flex flex-nowrap overflow-x-auto sm:grid sm:grid-cols-5 gap-2.5 pb-1">
         ${cards.map(([lbl, val, boxCls, numCls]) => `
@@ -3286,8 +3421,20 @@ function adminRegistrationsHTML() {
     const okSearch = !q || r.registration_no.toLowerCase().includes(q) || (r.data?.student_name || '').toLowerCase().includes(q);
     return okStatus && okSearch;
   });
+  const waitCount = STATE.registrations.filter(r => r.status === 'Menunggu Verifikasi').length;
   return `
     <div class="space-y-4">
+      ${waitCount > 0 ? `
+        <div class="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+          <div class="flex items-center gap-2 font-semibold">
+            <span class="px-2 py-0.5 rounded-full bg-amber-400 text-amber-950 text-[10px] font-extrabold">${waitCount}</span>
+            <span>Pendaftar baru <strong>Menunggu Verifikasi</strong> panitia.</span>
+          </div>
+          ${STATE.adminFilter !== 'Menunggu Verifikasi'
+            ? `<button type="button" onclick="STATE.adminFilter='Menunggu Verifikasi'; render();" class="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold cursor-pointer">Tampilkan Menunggu</button>`
+            : `<button type="button" onclick="STATE.adminFilter='ALL'; render();" class="px-3 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 text-[11px] font-bold cursor-pointer">Tampilkan Semua</button>`}
+        </div>
+      ` : ''}
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap gap-2">
           <input value="${esc(STATE.adminSearch)}" oninput="STATE.adminSearch=this.value; render();" class="input-field w-64" placeholder="Cari nama / no. registrasi...">
