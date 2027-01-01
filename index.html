@@ -765,6 +765,7 @@ const API = async (endpoint, opts = {}) => {
         const gasRes = await forwardToGAS(gasUrl, {
           action: 'upload_file',
           registration_no: regNo,
+          student_name: d.student_name || '',
           doc_type: field,
           file_name: file.name,
           mime_type: file.type || (ext === 'pdf' ? 'application/pdf' : 'image/jpeg'),
@@ -5498,19 +5499,30 @@ function adminSuperAdminHTML() {
         <!-- 1 & 2: Tautan Apps Script TERPISAH untuk PPDB dan Prestasi -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div class="card-soft p-5 space-y-3 border-t-4 border-emerald-600">
-            <div class="flex items-center gap-2.5">
-              <div class="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0"><i data-lucide="users-round" class="w-4 h-4"></i></div>
-              <div>
-                <h3 class="font-heading font-bold text-sm text-primary">1. Tautan Apps Script Khusus PPDB</h3>
-                <p class="text-[11px] text-slate-500">Hanya untuk data pendaftar baru & berkas pendaftaran PPDB.</p>
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0"><i data-lucide="users-round" class="w-4 h-4"></i></div>
+                <div>
+                  <h3 class="font-heading font-bold text-sm text-primary">1. Tautan Apps Script Khusus PPDB</h3>
+                  <p class="text-[11px] text-slate-500">Sinkron penuh Web ⇄ Google Sheet + semua berkas (KK, Akta, KTP, Foto, Ijazah) dalam 1 folder Drive.</p>
+                </div>
               </div>
+              ${db.settings?.last_ppdb_sync ? `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-semibold shrink-0">Sinkron: ${esc(db.settings.last_ppdb_sync)}</span>` : ''}
             </div>
             <form onsubmit="saveSeparateGasUrl(event, 'ppdb')" class="space-y-2.5">
               <input name="gas_url" value="${esc(ppdbGas)}" class="input-field py-2 text-xs font-mono" placeholder="https://script.google.com/macros/s/PPDB.../exec">
+              <label class="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
+                <input type="checkbox" ${db.settings?.ppdb_auto_upload_docs !== false ? 'checked' : ''} onchange="togglePpdbAutoUpload(this.checked)" class="w-3.5 h-3.5 rounded accent-emerald-600">
+                <span>Otomatis upload berkas lokal (KK, Akta, dll.) ke 1 folder Drive saat kirim ke Sheet</span>
+              </label>
               <div class="flex flex-wrap gap-2">
-                <button type="submit" class="px-3.5 py-2 rounded-xl text-xs font-bold btn-primary inline-flex items-center gap-1.5"><i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan PPDB</button>
-                <button type="button" onclick="testAppsScriptConnectionByType('ppdb')" class="px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-200 text-emerald-800 hover:bg-emerald-50 inline-flex items-center gap-1"><i data-lucide="wifi" class="w-3.5 h-3.5"></i> Uji</button>
+                <button type="submit" class="px-3.5 py-2 rounded-xl text-xs font-bold btn-primary inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan PPDB</button>
+                <button type="button" onclick="testAppsScriptConnectionByType('ppdb')" class="px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-200 text-emerald-800 hover:bg-emerald-50 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="wifi" class="w-3.5 h-3.5"></i> Uji</button>
+                <button type="button" onclick="pushPpdbToSheet()" class="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i> Kirim Web → Sheet</button>
+                <button type="button" onclick="pullPpdbFromSheet()" class="px-3 py-2 rounded-xl text-xs font-bold bg-sky-600 text-white hover:bg-sky-700 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="cloud-download" class="w-3.5 h-3.5"></i> Pulihkan Sheet → Web</button>
+                ${db.settings?.ppdb_drive_folder_url ? `<a href="${esc(db.settings.ppdb_drive_folder_url)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-semibold border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 inline-flex items-center gap-1"><i data-lucide="folder-open" class="w-3.5 h-3.5"></i> Folder Drive</a>` : ''}
               </div>
+              <div id="ppdb-sync-status" class="text-[11px] text-slate-500 hidden"></div>
             </form>
           </div>
 
@@ -6141,10 +6153,168 @@ async function testAppsScriptConnectionByType(type) {
   try {
     const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=ping');
     const json = await res.json();
-    if (json.ok !== false) showToast(`Koneksi Apps Script ${label} berhasil!`);
+    if (json.ok !== false) {
+      if (type === 'ppdb' && json.folder_url) {
+        db.settings = db.settings || {};
+        db.settings.ppdb_drive_folder_url = json.folder_url;
+        saveDB(db);
+        STATE.settings.ppdb_drive_folder_url = json.folder_url;
+        render();
+      }
+      showToast(`Koneksi Apps Script ${label} berhasil!`);
+    }
     else showToast(`Respon ${label} tidak valid: ` + (json.error || ''), 'error');
   } catch (err) {
     showToast(`Gagal terhubung ke Apps Script ${label}. Pastikan Deploy Web App diatur "Anyone".`, 'error');
+  }
+}
+
+
+function togglePpdbAutoUpload(checked) {
+  const db = loadDB();
+  db.settings = db.settings || {};
+  db.settings.ppdb_auto_upload_docs = !!checked;
+  saveDB(db);
+  STATE.settings.ppdb_auto_upload_docs = !!checked;
+  showToast(checked ? 'Auto-upload berkas PPDB ke 1 folder Drive diaktifkan.' : 'Auto-upload berkas PPDB dinonaktifkan.', 'info');
+}
+
+function setPpdbSyncStatus(text, isErr = false) {
+  const el = document.getElementById('ppdb-sync-status');
+  if (!el) return;
+  if (!text) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  el.className = 'text-[11px] font-semibold ' + (isErr ? 'text-rose-600' : 'text-emerald-700');
+  el.textContent = text;
+}
+
+async function pushPpdbToSheet() {
+  const db = loadDB();
+  const url = String(db.settings?.gas_webhook_url || '').trim();
+  if (!url) {
+    showToast('Masukkan & simpan Tautan Apps Script Khusus PPDB terlebih dahulu.', 'error');
+    return;
+  }
+  const regs = Array.isArray(db.registrations) ? db.registrations : [];
+  if (!regs.length) {
+    showToast('Belum ada data pendaftar PPDB di web untuk dikirim ke Google Sheet.', 'error');
+    return;
+  }
+  const autoUpload = db.settings?.ppdb_auto_upload_docs !== false;
+  try {
+    setPpdbSyncStatus(`Memproses ${regs.length} data pendaftar PPDB...`);
+    let uploadedFiles = 0;
+
+    if (autoUpload) {
+      for (const rec of regs) {
+        const docs = Array.isArray(rec.documents) ? rec.documents : [];
+        for (const doc of docs) {
+          if (doc && !doc.drive_url && doc.data_url && String(doc.data_url).includes(',')) {
+            const base64 = String(doc.data_url).split(',')[1];
+            setPpdbSyncStatus(`Mengunggah ${doc.label || doc.doc_type} milik ${rec.data?.student_name || rec.registration_no}...`);
+            const upRes = await forwardToGAS(url, {
+              action: 'upload_file',
+              registration_no: rec.registration_no || 'UMUM',
+              student_name: rec.data?.student_name || '',
+              doc_type: doc.doc_type || 'dokumen',
+              file_name: doc.original_name || `${doc.doc_type || 'berkas'}.jpg`,
+              mime_type: doc.mime_type || 'image/jpeg',
+              base64_data: base64,
+            });
+            if (upRes && upRes.ok && upRes.storage_url) {
+              doc.drive_url = upRes.storage_url;
+              doc.drive_file_id = upRes.drive_file_id || '';
+              uploadedFiles++;
+              if (upRes.folder_url) {
+                db.settings.ppdb_drive_folder_url = upRes.folder_url;
+                STATE.settings.ppdb_drive_folder_url = upRes.folder_url;
+              }
+            }
+          }
+        }
+      }
+      saveDB(db);
+    }
+
+    setPpdbSyncStatus(`Menyimpan ${regs.length} baris pendaftar & link berkas ke Google Sheet...`);
+    const res = await forwardToGAS(url, {
+      action: 'sync_all_registrations',
+      records: regs,
+    });
+    if (!res || res.ok === false) {
+      throw new Error((res && res.error) || 'Respons tidak valid dari Apps Script PPDB.');
+    }
+
+    const nowStr = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+    db.settings = db.settings || {};
+    db.settings.last_ppdb_sync = nowStr;
+    if (res.folder_url) {
+      db.settings.ppdb_drive_folder_url = res.folder_url;
+      STATE.settings.ppdb_drive_folder_url = res.folder_url;
+    }
+    saveDB(db);
+    STATE.settings.last_ppdb_sync = nowStr;
+    STATE.registrations = db.registrations;
+
+    const msg = `Berhasil mengirim ${res.saved_count ?? regs.length} data PPDB ke Google Sheet` + (uploadedFiles ? ` (+${uploadedFiles} berkas baru ke 1 folder Drive).` : '.');
+    showToast(msg);
+    setPpdbSyncStatus(msg, false);
+    render();
+  } catch (err) {
+    const errMsg = 'Gagal kirim PPDB ke Sheet: ' + (err.message || err);
+    showToast(errMsg, 'error');
+    setPpdbSyncStatus(errMsg, true);
+  }
+}
+
+async function pullPpdbFromSheet() {
+  const db = loadDB();
+  const url = String(db.settings?.gas_webhook_url || '').trim();
+  if (!url) {
+    showToast('Masukkan & simpan Tautan Apps Script Khusus PPDB terlebih dahulu.', 'error');
+    return;
+  }
+  try {
+    setPpdbSyncStatus('Mengambil data pendaftar PPDB dari Google Sheet...');
+    const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=list_registrations');
+    const json = await res.json();
+    if (!json || json.ok === false) {
+      throw new Error((json && json.error) || 'Gagal membaca data dari Google Sheet.');
+    }
+    const incoming = Array.isArray(json.records) ? json.records : [];
+    if (json.folder_url) {
+      db.settings = db.settings || {};
+      db.settings.ppdb_drive_folder_url = json.folder_url;
+      saveDB(db);
+      STATE.settings.ppdb_drive_folder_url = json.folder_url;
+    }
+    if (!incoming.length) {
+      setPpdbSyncStatus('Tidak ada data pendaftar di tab PPDB_Registrations.', true);
+      showToast('Tab PPDB_Registrations di Google Sheet masih kosong.', 'info');
+      return;
+    }
+    showConfirmModal(
+      `Pulihkan ${incoming.length} Data PPDB dari Google Sheet?`,
+      `Ditemukan ${incoming.length} data pendaftar PPDB (beserta seluruh link berkas KK, Akta, KTP, Pas Foto & Ijazah) di Google Sheet. Data pendaftar PPDB di web akan diperbarui mengikuti Google Sheet. Lanjutkan?`,
+      () => {
+        const freshDb = loadDB();
+        freshDb.registrations = incoming;
+        freshDb.settings = freshDb.settings || {};
+        freshDb.settings.last_ppdb_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+        if (json.folder_url) freshDb.settings.ppdb_drive_folder_url = json.folder_url;
+        saveDB(freshDb);
+        STATE.registrations = incoming;
+        STATE.settings.last_ppdb_sync = freshDb.settings.last_ppdb_sync;
+        STATE.registeredCount = incoming.length;
+        showToast(`${incoming.length} data pendaftar PPDB (termasuk link berkas) berhasil dipulihkan dari Google Sheet.`);
+        render();
+      },
+      'Ya, Pulihkan'
+    );
+  } catch (err) {
+    const errMsg = 'Gagal memulihkan PPDB dari Sheet: ' + (err.message || err);
+    showToast(errMsg, 'error');
+    setPpdbSyncStatus(errMsg, true);
   }
 }
 
