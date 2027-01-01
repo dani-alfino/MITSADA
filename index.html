@@ -3166,10 +3166,91 @@ async function adminLogout() {
   navigate('beranda');
 }
 
-async function loadAdminRegistrations() {
+let _ppdbAutoSyncInFlight = false;
+async function mergePpdbRecordsFromSheet(silent = true) {
+  const db = loadDB();
+  const url = String(db.settings?.gas_webhook_url || '').trim();
+  if (!url || !url.startsWith('http') || _ppdbAutoSyncInFlight) return { ok: false, skipped: true, added: 0 };
+  _ppdbAutoSyncInFlight = true;
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+  try {
+    const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=list_registrations', {
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    const json = await res.json();
+    if (!json || json.ok === false || !Array.isArray(json.records)) {
+      if (!silent) showToast('Gagal membaca data PPDB dari Google Sheet.', 'error');
+      return { ok: false, added: 0 };
+    }
+    const freshDb = loadDB();
+    freshDb.registrations = Array.isArray(freshDb.registrations) ? freshDb.registrations : [];
+    const byRegNo = new Map();
+    freshDb.registrations.forEach((r, idx) => {
+      const key = String(r.registration_no || '').trim().toUpperCase();
+      if (key) byRegNo.set(key, idx);
+    });
+    let added = 0;
+    let updated = 0;
+    for (const inc of json.records) {
+      const key = String(inc.registration_no || '').trim().toUpperCase();
+      if (!key) continue;
+      if (!byRegNo.has(key)) {
+        freshDb.registrations.unshift(inc);
+        byRegNo.set(key, 0);
+        added++;
+      } else {
+        const cur = freshDb.registrations.find(x => String(x.registration_no || '').trim().toUpperCase() === key);
+        if (cur && Array.isArray(inc.documents)) {
+          cur.documents = Array.isArray(cur.documents) ? cur.documents : [];
+          inc.documents.forEach(idoc => {
+            if (!idoc || !idoc.doc_type) return;
+            const cdoc = cur.documents.find(x => x.doc_type === idoc.doc_type);
+            if (cdoc && !cdoc.drive_url && idoc.drive_url) {
+              cdoc.drive_url = idoc.drive_url;
+              updated++;
+            } else if (!cdoc && idoc.drive_url) {
+              cur.documents.push(idoc);
+              updated++;
+            }
+          });
+        }
+      }
+    }
+    freshDb.settings = freshDb.settings || {};
+    if (json.sheet_url) freshDb.settings.ppdb_sheet_url = json.sheet_url;
+    if (json.folder_url) freshDb.settings.ppdb_drive_folder_url = json.folder_url;
+    freshDb.settings.last_ppdb_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+    try { saveDB(freshDb); } catch (_) {}
+    STATE.registrations = freshDb.registrations;
+    STATE.registeredCount = freshDb.registrations.length;
+    STATE.settings.last_ppdb_sync = freshDb.settings.last_ppdb_sync;
+    if (added > 0) {
+      showToast(`${added} pendaftar PPDB baru masuk dari Google Sheet!`, 'success');
+      if (STATE.route === 'admin') render();
+    } else if (!silent) {
+      showToast(updated > 0 ? 'Link berkas pendaftar berhasil diperbarui dari Google Sheet.' : `Data sudah terbaru (${freshDb.registrations.length} pendaftar).`, 'info');
+      if (STATE.route === 'admin') render();
+    }
+    return { ok: true, added, updated, total: freshDb.registrations.length };
+  } catch (err) {
+    if (!silent) showToast('Tidak dapat terhubung ke Google Sheet PPDB.', 'error');
+    return { ok: false, added: 0 };
+  } finally {
+    if (timer) clearTimeout(timer);
+    _ppdbAutoSyncInFlight = false;
+  }
+}
+
+async function loadAdminRegistrations(forceSheet = false) {
   const res = await API('admin_registrations');
   STATE.registrations = res.registrations || [];
   STATE.registeredCount = STATE.registrations.length;
+  if (forceSheet) {
+    await mergePpdbRecordsFromSheet(false);
+  } else {
+    mergePpdbRecordsFromSheet(true);
+  }
 }
 
 function toggleAdminSidebar() {
@@ -3180,6 +3261,9 @@ function toggleAdminSidebar() {
 function selectAdminTab(id) {
   STATE.adminTab = id;
   render();
+  if (id === 'dashboard' && typeof mergePpdbRecordsFromSheet === 'function') {
+    mergePpdbRecordsFromSheet(true);
+  }
 }
 
 function viewAdminDashboard() {
@@ -3445,7 +3529,8 @@ function adminRegistrationsHTML() {
         </div>
         <div class="flex items-center gap-2">
           <button type="button" onclick="openPpdbShareModal()" title="Bagikan Link Formulir PPDB" class="px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1.5"><i data-lucide="share-2" class="w-3.5 h-3.5"></i><span>Bagikan Form</span></button>
-          <button type="button" onclick="loadAdminRegistrations().then(()=>{render(); showToast('Data pendaftar diperbarui.', 'info');})" title="Segarkan data" class="px-3 py-2 rounded-xl text-xs font-semibold border border-black/10 hover:bg-muted inline-flex items-center gap-1.5"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Segarkan</span></button>
+          <button type="button" onclick="mergePpdbRecordsFromSheet(false)" title="Tarik pendaftar baru dari Google Sheet" class="px-3 py-2 rounded-xl text-xs font-semibold border border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100 inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="cloud-download" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Tarik Sheet</span></button>
+          <button type="button" onclick="loadAdminRegistrations(true).then(()=>{render();})" title="Segarkan data lokal & Google Sheet" class="px-3 py-2 rounded-xl text-xs font-semibold border border-black/10 hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Segarkan</span></button>
           <button type="button" onclick="exportRegsCSV(STATE.registrations)" class="px-3.5 py-2 rounded-xl text-xs font-semibold btn-primary inline-flex items-center gap-1.5"><i data-lucide="download" class="w-3.5 h-3.5"></i> CSV</button>
         </div>
       </div>
@@ -3473,7 +3558,7 @@ function adminRegistrationsHTML() {
                   </div>
                 </td>
               </tr>
-            `).join('') : `<tr><td colspan="8" class="p-8 text-center text-slate-500">Belum ada data pendaftar yang cocok.</td></tr>`}
+            `).join('') : `<tr><td colspan="8" class="p-8 text-center text-slate-500 text-xs">${String(STATE.settings?.gas_webhook_url || '').trim() ? 'Belum ada data pendaftar lokal yang cocok. Klik <strong>Tarik Sheet</strong> di atas untuk mengambil pendaftar terbaru dari Google Sheet.' : 'Belum ada data pendaftar yang cocok. Hubungkan <strong>URL Web App PPDB</strong> di menu <strong>Super Admin</strong> agar pendaftar dari HP/perangkat lain otomatis masuk ke sini.'}</td></tr>`}
           </tbody>
         </table>
       </div>
