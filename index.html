@@ -751,9 +751,9 @@ const API = async (endpoint, opts = {}) => {
         if (required) throw new Error(`Dokumen wajib belum diunggah: ${label}.`);
         continue;
       }
-      const ext = file.name.split('.').pop().toLowerCase();
-      if (!['jpg', 'jpeg', 'png', 'webp', 'heic', 'pdf'].includes(ext) && !(file.type && (file.type.startsWith('image/') || file.type === 'application/pdf'))) {
-        throw new Error(`Format ${label} harus JPG, JPEG, atau PDF.`);
+      const ext = (file.name.includes('.') ? file.name.split('.').pop() : '').toLowerCase();
+      if (!isAllowedImageOrPdf(file)) {
+        throw new Error(`Format ${label} harus berupa file gambar (JPG, PNG, WebP, HEIC, GIF, BMP, TIFF, SVG, dll.) atau PDF.`);
       }
       if (file.size > 5 * 1024 * 1024) {
         throw new Error(`Ukuran ${label} melebihi batas maksimal 5 MB.`);
@@ -768,7 +768,7 @@ const API = async (endpoint, opts = {}) => {
           student_name: d.student_name || '',
           doc_type: field,
           file_name: file.name,
-          mime_type: file.type || (ext === 'pdf' ? 'application/pdf' : 'image/jpeg'),
+          mime_type: inferDocumentMime(file),
           base64_data: base64,
         });
         if (gasRes && gasRes.ok) {
@@ -780,8 +780,8 @@ const API = async (endpoint, opts = {}) => {
         doc_type: field,
         label,
         original_name: file.name,
-        stored_name: `${regNo}_${field}.${ext}`,
-        mime_type: file.type || (ext === 'pdf' ? 'application/pdf' : 'image/jpeg'),
+        stored_name: `${regNo}_${field}.${ext || (inferDocumentMime(file) === 'application/pdf' ? 'pdf' : 'jpg')}`,
+        mime_type: inferDocumentMime(file),
         file_size: file.size,
         // Simpan preview hanya jika ukuran kecil (< 350KB) agar localStorage tidak penuh
         data_url: file.size <= 350 * 1024 ? dataUrl : '',
@@ -2759,7 +2759,7 @@ function viewDaftar() {
         <!-- TAHAP 4 -->
         <div data-step="4" class="hidden space-y-4">
           <h2 class="font-heading font-bold text-lg text-primary border-b pb-3">Tahap 4: Upload Dokumen Persyaratan</h2>
-          <p class="text-xs text-slate-500">Unggah file <strong>JPG, PNG, atau PDF</strong> (maks. 5 MB), atau klik <strong>Foto Kamera HP</strong> untuk memotret KK, Akta, KTP, dan berkas lainnya secara langsung.</p>
+          <p class="text-xs text-slate-500">Unggah <strong>semua jenis gambar</strong> (JPG, PNG, WebP, HEIC, GIF, BMP, TIFF, SVG, dll.) atau <strong>PDF</strong> (maks. 5 MB), atau klik <strong>Foto Kamera HP</strong> untuk memotret KK, Akta, KTP, dan berkas lainnya secara langsung.</p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             ${[
               ['akta','Akta Kelahiran *',true],
@@ -2771,7 +2771,7 @@ function viewDaftar() {
             ].map(([name,label,req]) => `
               <div class="border border-dashed border-slate-300 rounded-xl p-4 bg-muted/40 space-y-2">
                 <label class="text-xs font-bold text-primary block">${label}</label>
-                <input id="ppdb-file-${name}" type="file" name="${name}" ${req?'required':''} accept="image/*,.pdf,application/pdf" onchange="previewFileLabel(this)" class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-primary file:text-white file:text-xs file:font-semibold hover:file:opacity-90">
+                <input id="ppdb-file-${name}" type="file" name="${name}" ${req?'required':''} accept="image/*,application/pdf,.pdf,.jpg,.jpeg,.jfif,.png,.gif,.webp,.bmp,.tif,.tiff,.heic,.heif,.avif,.svg" onchange="previewFileLabel(this)" class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-primary file:text-white file:text-xs file:font-semibold hover:file:opacity-90">
                 <div class="flex flex-wrap items-center gap-2">
                   <label class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5 transition">
                     <i data-lucide="camera" class="w-3.5 h-3.5"></i> Foto Kamera HP
@@ -2798,15 +2798,59 @@ function viewDaftar() {
   `;
 }
 
+const ALLOWED_IMAGE_EXTS = new Set([
+  'jpg','jpeg','jfif','pjpeg','pjp','png','gif','webp','bmp','tif','tiff',
+  'heic','heif','avif','svg','ico','dng','raw','cr2','nef','arw','orf','rw2'
+]);
+const ALLOWED_UPLOAD_ACCEPT = 'image/*,application/pdf,.pdf,.jpg,.jpeg,.jfif,.png,.gif,.webp,.bmp,.tif,.tiff,.heic,.heif,.avif,.svg';
+
+function isAllowedImageFile(file) {
+  if (!file) return false;
+  const type = (file.type || '').toLowerCase();
+  const name = file.name || '';
+  const ext = (name.includes('.') ? name.split('.').pop() : '').toLowerCase();
+  return type.startsWith('image/') || ALLOWED_IMAGE_EXTS.has(ext);
+}
+
+function isAllowedPdfFile(file) {
+  if (!file) return false;
+  const type = (file.type || '').toLowerCase();
+  const name = file.name || '';
+  const ext = (name.includes('.') ? name.split('.').pop() : '').toLowerCase();
+  return type === 'application/pdf' || type === 'application/x-pdf' || ext === 'pdf';
+}
+
+function isAllowedImageOrPdf(file) {
+  return isAllowedImageFile(file) || isAllowedPdfFile(file);
+}
+
+function inferDocumentMime(file) {
+  if (!file) return 'application/octet-stream';
+  if (file.type) return file.type;
+  const name = file.name || '';
+  const ext = (name.includes('.') ? name.split('.').pop() : '').toLowerCase();
+  if (ext === 'pdf') return 'application/pdf';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'bmp') return 'image/bmp';
+  if (ext === 'svg') return 'image/svg+xml';
+  if (ext === 'tif' || ext === 'tiff') return 'image/tiff';
+  if (ext === 'heic') return 'image/heic';
+  if (ext === 'heif') return 'image/heif';
+  if (ext === 'avif') return 'image/avif';
+  if (ext === 'ico') return 'image/x-icon';
+  return 'image/jpeg';
+}
+
 function previewFileLabel(input) {
   const box = input.parentElement.querySelector('.file-meta');
   if (!input.files || !input.files[0]) { box.textContent = 'Belum ada file dipilih.'; return; }
   const f = input.files[0];
-  const ext = f.name.split('.').pop().toLowerCase();
-  if (!['jpg','jpeg','pdf'].includes(ext)) {
+  if (!isAllowedImageOrPdf(f)) {
     input.value = '';
-    box.textContent = '❌ Format harus JPG, JPEG, atau PDF.';
-    showToast('Format file harus JPG, JPEG, atau PDF.', 'error');
+    box.textContent = '❌ Format harus gambar (JPG, PNG, WebP, HEIC, GIF, BMP, TIFF, SVG, dll.) atau PDF.';
+    showToast('Format file harus berupa gambar atau PDF.', 'error');
     return;
   }
   if (f.size > 5 * 1024 * 1024) {
@@ -2815,7 +2859,18 @@ function previewFileLabel(input) {
     showToast('Ukuran maksimal file 5 MB.', 'error');
     return;
   }
-  box.textContent = `✓ ${f.name} (${(f.size/1024).toFixed(0)} KB)`;
+  const sizeKb = Math.max(1, Math.round(f.size / 1024));
+  if (isAllowedPdfFile(f)) {
+    box.innerHTML = `<span class="inline-flex items-center gap-1.5 text-sky-700 font-semibold">📄 ${esc(f.name)} (${sizeKb} KB — PDF)</span>`;
+  } else {
+    const isPreviewable = (f.type || '').startsWith('image/') && !/heic|heif|tiff?|dng|raw|cr2|nef/i.test(f.name || '');
+    if (isPreviewable && typeof URL !== 'undefined' && URL.createObjectURL) {
+      const url = URL.createObjectURL(f);
+      box.innerHTML = `<div class="flex items-center gap-2 mt-1"><img src="${url}" alt="Pratinjau" class="w-10 h-10 rounded-lg object-cover border border-black/10"><span class="text-emerald-700 font-semibold truncate">${esc(f.name)} (${sizeKb} KB)</span></div>`;
+    } else {
+      box.innerHTML = `<span class="text-emerald-700 font-semibold">✓ ${esc(f.name)} (${sizeKb} KB)</span>`;
+    }
+  }
 }
 
 function moveStep(delta) {
@@ -4439,12 +4494,12 @@ function viewPrestasiForm() {
           </div>
           <div>
             <label class="text-xs font-semibold block mb-1">Foto Dokumentasi (Opsional)</label>
-            <input type="file" accept="image/*" onchange="handlePrestasiFile(this, 'formPhotoData', 'pub-photo-prev')" class="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-primary file:text-white file:text-xs file:font-semibold">
+            <input type="file" accept="image/*,application/pdf,.pdf,.jpg,.jpeg,.jfif,.png,.gif,.webp,.bmp,.tif,.tiff,.heic,.heif,.avif,.svg" onchange="handlePrestasiFile(this, 'formPhotoData', 'pub-photo-prev')" class="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-primary file:text-white file:text-xs file:font-semibold">
             <div id="pub-photo-prev" class="mt-2"></div>
           </div>
           <div>
             <label class="text-xs font-semibold block mb-1">Foto Sertifikat / Piagam (Opsional)</label>
-            <input type="file" accept="image/*" onchange="handlePrestasiFile(this, 'formCertData', 'pub-cert-prev')" class="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-accent file:text-white file:text-xs file:font-semibold">
+            <input type="file" accept="image/*,application/pdf,.pdf,.jpg,.jpeg,.jfif,.png,.gif,.webp,.bmp,.tif,.tiff,.heic,.heif,.avif,.svg" onchange="handlePrestasiFile(this, 'formCertData', 'pub-cert-prev')" class="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-accent file:text-white file:text-xs file:font-semibold">
             <div id="pub-cert-prev" class="mt-2"></div>
           </div>
           <div class="sm:col-span-2">
@@ -4464,14 +4519,41 @@ function viewPrestasiForm() {
 async function handlePrestasiFile(input, stateField, previewId) {
   const file = input.files && input.files[0];
   if (!file) return;
-  if (!file.type.startsWith('image/')) {
-    showToast('Harap pilih file gambar (JPG/PNG/WebP).', 'error');
+  if (!isAllowedImageOrPdf(file)) {
+    input.value = '';
+    showToast('Harap pilih file gambar (semua format) atau PDF.', 'error');
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    input.value = '';
+    showToast('Ukuran maksimal file 5 MB.', 'error');
     return;
   }
   try {
-    const dataUrl = await compressImageToDataUrl(file, 900, 0.78);
-    STATE.prestasi[stateField] = dataUrl;
     const prev = document.getElementById(previewId);
+    if (isAllowedPdfFile(file)) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        STATE.prestasi[stateField] = reader.result;
+        if (prev) prev.innerHTML = `<div class="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-sky-200 bg-sky-50 text-sky-800 text-xs font-semibold">📄 ${esc(file.name)} (${Math.max(1, Math.round(file.size/1024))} KB — PDF)</div>`;
+        showToast('File PDF berhasil dimuat.', 'info');
+      };
+      reader.onerror = () => showToast('Gagal membaca file PDF.', 'error');
+      reader.readAsDataURL(file);
+      return;
+    }
+    let dataUrl;
+    try {
+      dataUrl = await compressImageToDataUrl(file, 900, 0.78);
+    } catch (_) {
+      dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+        reader.readAsDataURL(file);
+      });
+    }
+    STATE.prestasi[stateField] = dataUrl;
     if (prev) prev.innerHTML = `<img src="${dataUrl}" alt="Preview" class="h-24 w-auto rounded-lg border object-cover">`;
     showToast('Gambar berhasil dimuat.', 'info');
   } catch (err) {
@@ -5133,8 +5215,8 @@ function openPrestasiEditModal(id) {
         <div><label class="font-semibold block mb-1">Status</label><select name="status" class="input-field py-2"><option value="Terverifikasi" ${(!r||r.status==='Terverifikasi')?'selected':''}>Terverifikasi</option><option value="Menunggu" ${r?.status==='Menunggu'?'selected':''}>Menunggu</option></select></div>
         <div><label class="font-semibold block mb-1">Pelapor</label><input name="pelapor" value="${esc(r?.pelapor || '')}" class="input-field py-2"></div>
         <div><label class="font-semibold block mb-1">Kontak / WA</label><input name="kontak" value="${esc(r?.kontak || '')}" class="input-field py-2"></div>
-        <div><label class="font-semibold block mb-1">Foto Dokumentasi</label><input type="file" accept="image/*" onchange="handlePrestasiFile(this, 'editPhotoData', 'adm-photo-prev')" class="block w-full text-[11px]"><div id="adm-photo-prev" class="mt-1">${r?.foto ? `<img src="${esc(r.foto)}" class="h-16 rounded-lg border">` : ''}</div></div>
-        <div><label class="font-semibold block mb-1">Foto Sertifikat</label><input type="file" accept="image/*" onchange="handlePrestasiFile(this, 'editCertData', 'adm-cert-prev')" class="block w-full text-[11px]"><div id="adm-cert-prev" class="mt-1">${r?.sertifikat ? `<img src="${esc(r.sertifikat)}" class="h-16 rounded-lg border">` : ''}</div></div>
+        <div><label class="font-semibold block mb-1">Foto Dokumentasi</label><input type="file" accept="image/*,application/pdf,.pdf,.jpg,.jpeg,.jfif,.png,.gif,.webp,.bmp,.tif,.tiff,.heic,.heif,.avif,.svg" onchange="handlePrestasiFile(this, 'editPhotoData', 'adm-photo-prev')" class="block w-full text-[11px]"><div id="adm-photo-prev" class="mt-1">${r?.foto ? `<img src="${esc(r.foto)}" class="h-16 rounded-lg border">` : ''}</div></div>
+        <div><label class="font-semibold block mb-1">Foto Sertifikat</label><input type="file" accept="image/*,application/pdf,.pdf,.jpg,.jpeg,.jfif,.png,.gif,.webp,.bmp,.tif,.tiff,.heic,.heif,.avif,.svg" onchange="handlePrestasiFile(this, 'editCertData', 'adm-cert-prev')" class="block w-full text-[11px]"><div id="adm-cert-prev" class="mt-1">${r?.sertifikat ? `<img src="${esc(r.sertifikat)}" class="h-16 rounded-lg border">` : ''}</div></div>
         <div class="sm:col-span-2"><label class="font-semibold block mb-1">Catatan</label><textarea name="catatan" rows="2" class="input-field py-2">${esc(r?.catatan || '')}</textarea></div>
       </div>
       <div class="flex justify-end gap-2 pt-3 border-t">
