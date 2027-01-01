@@ -1,0 +1,14 @@
+PANDUAN SCRIPT GOOGLE APPS SCRIPT (FORMAT NOTEPAD .TXT)
+Website Madrasah — MI Tsamrotul Huda
+=======================================================
+
+1. Script_Semua_Data_PPDB.txt (sama dengan Code.gs)
+   - Untuk: Sinkronisasi Pendaftaran PPDB, Prestasi Siswa, Pengumuman, & Data Utama.
+   - Tempel URL Web App di menu Super Admin -> Sinkron Google Sheets.
+
+2. Script_Alumni.txt (sama dengan Code_Alumni.gs)
+   - Untuk: Sinkron otomatis Data Alumni dari Google Sheets.
+   - Header Baris 1 Sheet:
+     Nama | TTL | Nama Orang Tua | Tahun Lulus | Melanjutkan Ke | Foto | Pesan | Kesan
+   - Catatan: Kolom Pesan & Kesan bersifat PRIVAT (hanya tampil di Admin/Super Admin).
+   - Tempel URL Web App di menu Super Admin -> Data Alumni -> URL Sinkron.
