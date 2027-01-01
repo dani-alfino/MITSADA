@@ -503,7 +503,9 @@ const DEFAULT_DB = {
     theme_background: '#FFFFFF',
     theme_text: '#26352E',
     theme_muted: '#F5F7F5',
-    gas_webhook_url: '',
+    gas_webhook_url: 'https://script.google.com/macros/s/AKfycbwpnGUnUk52OS8K22WJKSrbvdkKPzhuQdFkR211C9qKTdKA7m5MuGcRmcxWzNOYQbpXzQ/exec',
+    kegiatan_gas_url: 'https://script.google.com/macros/s/AKfycbzeQdbFA92IlLkqviUNnIa67vyfXl9IgLoGKszUfTE_AZTkVpK1mMtI46sMssKrlrR1/exec',
+    siswa_gas_url: 'https://script.google.com/macros/s/AKfycbz-FhktUCn3qxbQeSuF3BRXs63pJmiZ3itaHY-7FiYxeN7mESt3bJ4ls202ZSf7gC2O/exec',
     schedules: [
       { label: 'Gelombang 1 (Early Bird)', period: '1 Januari – 28 Februari 2027', note: 'Potongan biaya pengembangan' },
       { label: 'Gelombang 2 (Reguler)', period: '1 Maret – 30 April 2027', note: 'Selama kuota masih tersedia' },
@@ -573,6 +575,9 @@ function loadDB() {
     if (!parsed.admin) parsed.admin = JSON.parse(JSON.stringify(DEFAULT_DB.admin));
     if (parsed.settings.school_name === 'SD Islam Modern Al-Hikmah') parsed.settings.school_name = 'MI Tsamrotul Huda';
     if (parsed.settings.address === 'Jl. Pendidikan Islam No. 10, Jepara, Jawa Tengah 59411') parsed.settings.address = 'Jl. KH Abdullah Faqih H. RT 05/01 Kecapi Tahunan Jepara';
+    if (!String(parsed.settings.gas_webhook_url || '').trim()) parsed.settings.gas_webhook_url = DEFAULT_DB.settings.gas_webhook_url;
+    if (!String(parsed.settings.kegiatan_gas_url || '').trim()) parsed.settings.kegiatan_gas_url = DEFAULT_DB.settings.kegiatan_gas_url;
+    if (!String(parsed.settings.siswa_gas_url || '').trim()) parsed.settings.siswa_gas_url = DEFAULT_DB.settings.siswa_gas_url;
     return parsed;
   } catch {
     return JSON.parse(JSON.stringify(DEFAULT_DB));
@@ -1384,6 +1389,7 @@ async function bootstrap() {
     STATE.route = ['beranda','profil','ppdb','persyaratan','alur','pengumuman','pengumuman-detail','prestasi','prestasi-form','prestasi-detail','guru','alumni','alumni-form','daftar','kegiatan','kegiatan-daftar','kegiatan-status','status','verifikasi','admin'].includes(hash.split('?')[0]) ? hash : 'beranda';
     if (STATE.route === 'admin' && STATE.isAdmin) await loadAdminRegistrations();
     render();
+    setTimeout(() => { if (typeof autoSyncAllFromSheets === 'function') autoSyncAllFromSheets(); }, 150);
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -3242,6 +3248,146 @@ async function mergePpdbRecordsFromSheet(silent = true) {
   }
 }
 
+let _siswaAutoSyncInFlight = false;
+async function autoSyncSiswaFromSheet(silent = true) {
+  const db = loadDB();
+  const url = String(db.settings?.siswa_gas_url || '').trim();
+  if (!url || !url.startsWith('http') || _siswaAutoSyncInFlight) return { ok: false, skipped: true };
+  _siswaAutoSyncInFlight = true;
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+  try {
+    const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=list_all', {
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    const json = await res.json();
+    if (!json || json.ok === false) return { ok: false };
+    const fdb = loadDB();
+    fdb.settings = fdb.settings || {};
+    if (json.sheet_url) { fdb.settings.siswa_sheet_url = json.sheet_url; STATE.settings.siswa_sheet_url = json.sheet_url; }
+    if (json.folder_url) { fdb.settings.siswa_drive_folder_url = json.folder_url; STATE.settings.siswa_drive_folder_url = json.folder_url; }
+    let changed = false;
+    const incomingSiswa = Array.isArray(json.siswa) ? json.siswa : [];
+    const incomingAbs = Array.isArray(json.absensi) ? json.absensi : [];
+    if (incomingSiswa.length > 0) {
+      saveSiswa(incomingSiswa);
+      changed = true;
+    }
+    if (incomingAbs.length > 0) {
+      saveSiswaAbsensi(incomingAbs);
+      changed = true;
+    }
+    fdb.settings.last_siswa_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+    try { saveDB(fdb); } catch (_) {}
+    STATE.settings.last_siswa_sync = fdb.settings.last_siswa_sync;
+    if (changed && STATE.route === 'admin' && (STATE.adminTab === 'siswa' || STATE.adminTab === 'dashboard')) {
+      render();
+    }
+    if (!silent) showToast(`Siswa & Absensi tersinkron (${incomingSiswa.length} siswa, ${incomingAbs.length} absensi).`, 'info');
+    return { ok: true, siswa: incomingSiswa.length, absensi: incomingAbs.length };
+  } catch (_) {
+    return { ok: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+    _siswaAutoSyncInFlight = false;
+  }
+}
+
+let _prestasiAutoSyncInFlight = false;
+async function autoSyncPrestasiFromSheet(silent = true) {
+  const ps = loadPrestasiState();
+  const url = String(ps.settings?.sheetApiUrl || '').trim();
+  if (!url || !url.startsWith('http') || _prestasiAutoSyncInFlight) return { ok: false, skipped: true };
+  _prestasiAutoSyncInFlight = true;
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+  try {
+    const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=readAll', {
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    const json = await res.json();
+    if (!json || json.ok === false) return { ok: false };
+    const fresh = loadPrestasiState();
+    fresh.settings = fresh.settings || {};
+    if (json.sheet_url) fresh.settings.sheetUrl = json.sheet_url;
+    if (json.folder_url) fresh.settings.driveFolderUrl = json.folder_url;
+    let changed = false;
+    if (Array.isArray(json.records) && json.records.length > 0) {
+      fresh.records = json.records;
+      changed = true;
+    }
+    if (Array.isArray(json.categories) && json.categories.length > 0) {
+      fresh.categories = json.categories;
+      changed = true;
+    }
+    fresh.settings.lastSync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+    savePrestasiState(fresh);
+    if (changed && (STATE.route === 'prestasi' || (STATE.route === 'admin' && STATE.adminTab === 'prestasi'))) {
+      render();
+    }
+    if (!silent) showToast(`Prestasi tersinkron (${(fresh.records || []).length} data).`, 'info');
+    return { ok: true, count: (fresh.records || []).length };
+  } catch (_) {
+    return { ok: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+    _prestasiAutoSyncInFlight = false;
+  }
+}
+
+let _kegiatanAutoSyncInFlight = false;
+async function autoSyncKegiatanFromSheet(silent = true) {
+  const db = loadDB();
+  const url = String(db.settings?.kegiatan_gas_url || '').trim();
+  if (!url || !url.startsWith('http') || _kegiatanAutoSyncInFlight) return { ok: false, skipped: true };
+  _kegiatanAutoSyncInFlight = true;
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+  try {
+    const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=list_all', {
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    const json = await res.json();
+    if (!json || json.ok === false) return { ok: false };
+    const fdb = loadDB();
+    fdb.settings = fdb.settings || {};
+    if (json.sheet_url) { fdb.settings.kegiatan_sheet_url = json.sheet_url; STATE.settings.kegiatan_sheet_url = json.sheet_url; }
+    let changed = false;
+    if (Array.isArray(json.records) && json.records.length > 0) {
+      saveKegiatanRegs(json.records);
+      changed = true;
+    }
+    if (Array.isArray(json.schema) && json.schema.length > 0) {
+      saveKegiatanSchema(json.schema);
+      changed = true;
+    }
+    fdb.settings.last_kegiatan_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+    try { saveDB(fdb); } catch (_) {}
+    STATE.settings.last_kegiatan_sync = fdb.settings.last_kegiatan_sync;
+    if (changed && (STATE.route === 'kegiatan' || STATE.route === 'kegiatan-status' || (STATE.route === 'admin' && (STATE.adminTab === 'kegiatan' || STATE.adminTab === 'dashboard')))) {
+      render();
+    }
+    if (!silent) showToast(`Pendaftaran Kegiatan tersinkron (${(json.records || []).length} data).`, 'info');
+    return { ok: true, count: (json.records || []).length };
+  } catch (_) {
+    return { ok: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+    _kegiatanAutoSyncInFlight = false;
+  }
+}
+
+function autoSyncAllFromSheets() {
+  try {
+    Promise.allSettled([
+      typeof mergePpdbRecordsFromSheet === 'function' ? mergePpdbRecordsFromSheet(true) : Promise.resolve(),
+      autoSyncSiswaFromSheet(true),
+      autoSyncPrestasiFromSheet(true),
+      autoSyncKegiatanFromSheet(true),
+    ]);
+  } catch (_) {}
+}
+
 async function loadAdminRegistrations(forceSheet = false) {
   const res = await API('admin_registrations');
   STATE.registrations = res.registrations || [];
@@ -3261,8 +3407,15 @@ function toggleAdminSidebar() {
 function selectAdminTab(id) {
   STATE.adminTab = id;
   render();
-  if (id === 'dashboard' && typeof mergePpdbRecordsFromSheet === 'function') {
-    mergePpdbRecordsFromSheet(true);
+  if (id === 'dashboard') {
+    if (typeof mergePpdbRecordsFromSheet === 'function') mergePpdbRecordsFromSheet(true);
+    if (typeof autoSyncKegiatanFromSheet === 'function') autoSyncKegiatanFromSheet(true);
+  } else if (id === 'siswa' && typeof autoSyncSiswaFromSheet === 'function') {
+    autoSyncSiswaFromSheet(true);
+  } else if (id === 'prestasi' && typeof autoSyncPrestasiFromSheet === 'function') {
+    autoSyncPrestasiFromSheet(true);
+  } else if (id === 'kegiatan' && typeof autoSyncKegiatanFromSheet === 'function') {
+    autoSyncKegiatanFromSheet(true);
   }
 }
 
@@ -4283,7 +4436,7 @@ const PRESTASI_RANKS = [
 ];
 const PRESTASI_DEFAULT_STATE = {
   settings: {
-    sheetApiUrl: '',
+    sheetApiUrl: 'https://script.google.com/macros/s/AKfycbzxaRzNopK2C74vwelKw5Is7g_gd5fmVEuQGALkoB2z4vRY4tcm2FVQLHERkZuDSOJQDw/exec',
     lastSync: '',
   },
   categories: [
@@ -4350,6 +4503,7 @@ function loadPrestasiState() {
         categories: Array.isArray(parsed.categories) && parsed.categories.length ? parsed.categories : [...PRESTASI_DEFAULT_STATE.categories],
         records: Array.isArray(parsed.records) ? parsed.records : JSON.parse(JSON.stringify(PRESTASI_DEFAULT_STATE.records))
       };
+      if (!String(PRESTASI_MEM.settings.sheetApiUrl || '').trim()) PRESTASI_MEM.settings.sheetApiUrl = PRESTASI_DEFAULT_STATE.settings.sheetApiUrl;
       return PRESTASI_MEM;
     }
   } catch (e) {}
