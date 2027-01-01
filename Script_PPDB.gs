@@ -85,6 +85,23 @@ function asText(v) {
   return s ? "'" + s : '';
 }
 
+function asHyperlink(v, label) {
+  const s = (v === undefined || v === null) ? '' : String(v).trim();
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) {
+    return '=HYPERLINK("' + s.replace(/"/g, '""') + '","' + String(label || 'Buka Berkas').replace(/"/g, '""') + '")';
+  }
+  return s;
+}
+
+function extractUrlFromCell(val, formula) {
+  const f = String(formula || '').trim();
+  const m = f.match(/HYPERLINK\("([^"]+)"/i);
+  if (m && m[1]) return m[1];
+  const s = String(val || '').trim();
+  return /^https?:\/\//i.test(s) ? s : '';
+}
+
 function stripQuote(v) {
   const s = (v === undefined || v === null) ? '' : String(v).trim();
   return s.replace(/^'/, '');
@@ -170,30 +187,32 @@ function buildRowFromRecord(d, timestamp) {
     String(d.origin_address || ''),
     asText(d.graduation_year),
     String(d.education_notes || ''),
-    String(d.doc_akta_url || ''),
-    String(d.doc_kk_url || ''),
-    String(d.doc_ktp_ayah_url || ''),
-    String(d.doc_ktp_ibu_url || ''),
-    String(d.doc_pas_foto_url || ''),
-    String(d.doc_ijazah_tk_url || '')
+    asHyperlink(d.doc_akta_url, 'Buka Akta Kelahiran'),
+    asHyperlink(d.doc_kk_url, 'Buka Kartu Keluarga'),
+    asHyperlink(d.doc_ktp_ayah_url, 'Buka KTP Ayah'),
+    asHyperlink(d.doc_ktp_ibu_url, 'Buka KTP Ibu'),
+    asHyperlink(d.doc_pas_foto_url, 'Buka Pas Foto'),
+    asHyperlink(d.doc_ijazah_tk_url, 'Buka Ijazah/SKL TK')
   ];
 }
 
-function rowToRecordObj(r, idx) {
+function rowToRecordObj(r, idx, fRow) {
   const ts = r[0] ? String(r[0]) : '';
   const docs = [];
+  const forms = Array.isArray(fRow) ? fRow : [];
   const docDefs = [
-    ['akta', 'Akta Kelahiran', r[38]],
-    ['kk', 'Kartu Keluarga', r[39]],
-    ['ktp_ayah', 'KTP Ayah', r[40]],
-    ['ktp_ibu', 'KTP Ibu', r[41]],
-    ['pas_foto', 'Pas Foto Calon Siswa', r[42]],
-    ['ijazah_tk', 'Ijazah/SKL TK/RA', r[43]]
+    ['akta', 'Akta Kelahiran', r[38], forms[38]],
+    ['kk', 'Kartu Keluarga', r[39], forms[39]],
+    ['ktp_ayah', 'KTP Ayah', r[40], forms[40]],
+    ['ktp_ibu', 'KTP Ibu', r[41], forms[41]],
+    ['pas_foto', 'Pas Foto Calon Siswa', r[42], forms[42]],
+    ['ijazah_tk', 'Ijazah/SKL TK/RA', r[43], forms[43]]
   ];
   docDefs.forEach(function(def) {
-    const val = String(def[2] || '').trim();
+    const rawUrl = extractUrlFromCell(def[2], def[3]);
+    const val = rawUrl || String(def[2] || '').trim();
     if (!val) return;
-    const isUrl = /^https?:\/\//i.test(val);
+    const isUrl = !!rawUrl;
     docs.push({
       doc_type: def[0],
       label: def[1],
@@ -260,10 +279,13 @@ function doGet(e) {
 
     if (action === 'ping') {
       const folder = getSinglePpdbFolder();
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
       return jsonOut({
         ok: true,
         service: 'PPDB MI Tsamrotul Huda',
         message: 'Apps Script PPDB aktif (1 folder terpusat).',
+        sheet_name: ss.getName(),
+        sheet_url: ss.getUrl(),
         folder_name: folder.getName(),
         folder_url: folder.getUrl(),
         server_time: new Date().toISOString()
@@ -275,17 +297,25 @@ function doGet(e) {
       const folder = getSinglePpdbFolder();
       const last = sh.getLastRow();
       if (last < 2) {
-        return jsonOut({ ok: true, count: 0, records: [], rows: [], folder_url: folder.getUrl(), folder_name: folder.getName() });
+        const ssEmpty = SpreadsheetApp.getActiveSpreadsheet(); return jsonOut({ ok: true, count: 0, records: [], rows: [], sheet_url: ssEmpty.getUrl(), sheet_name: ssEmpty.getName(), folder_url: folder.getUrl(), folder_name: folder.getName() });
       }
-      const vals = sh.getRange(2, 1, last - 1, PPDB_HEADERS.length).getValues();
-      const records = vals
-        .filter(function(r) { return String(r[1] || '').trim() !== '' || String(r[6] || '').trim() !== ''; })
-        .map(function(r, idx) { return rowToRecordObj(r, idx); });
+      const rng = sh.getRange(2, 1, last - 1, PPDB_HEADERS.length);
+      const vals = rng.getValues();
+      const formulas = rng.getFormulas();
+      const records = [];
+      for (let i = 0; i < vals.length; i++) {
+        if (String(vals[i][1] || '').trim() !== '' || String(vals[i][6] || '').trim() !== '') {
+          records.push(rowToRecordObj(vals[i], i, formulas[i]));
+        }
+      }
 
+      const ssList = SpreadsheetApp.getActiveSpreadsheet();
       return jsonOut({
         ok: true,
         count: records.length,
         records: records,
+        sheet_name: ssList.getName(),
+        sheet_url: ssList.getUrl(),
         folder_name: folder.getName(),
         folder_url: folder.getUrl()
       });
@@ -385,9 +415,12 @@ function doPost(e) {
         sh.getRange(2, 1, rows.length, PPDB_HEADERS.length).setValues(rows);
       }
 
+      const ssSync = SpreadsheetApp.getActiveSpreadsheet();
       return jsonOut({
         ok: true,
         saved_count: rows.length,
+        sheet_name: ssSync.getName(),
+        sheet_url: ssSync.getUrl(),
         folder_name: folder.getName(),
         folder_url: folder.getUrl(),
         message: 'Berhasil menyimpan ' + rows.length + ' data pendaftar PPDB ke Google Sheet.'

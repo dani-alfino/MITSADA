@@ -752,7 +752,7 @@ const API = async (endpoint, opts = {}) => {
         continue;
       }
       const ext = file.name.split('.').pop().toLowerCase();
-      if (!['jpg', 'jpeg', 'pdf'].includes(ext)) {
+      if (!['jpg', 'jpeg', 'png', 'webp', 'heic', 'pdf'].includes(ext) && !(file.type && (file.type.startsWith('image/') || file.type === 'application/pdf'))) {
         throw new Error(`Format ${label} harus JPG, JPEG, atau PDF.`);
       }
       if (file.size > 5 * 1024 * 1024) {
@@ -2759,7 +2759,7 @@ function viewDaftar() {
         <!-- TAHAP 4 -->
         <div data-step="4" class="hidden space-y-4">
           <h2 class="font-heading font-bold text-lg text-primary border-b pb-3">Tahap 4: Upload Dokumen Persyaratan</h2>
-          <p class="text-xs text-slate-500">Format yang diizinkan: <strong>JPG, JPEG, atau PDF</strong> (maks. 5 MB per file).</p>
+          <p class="text-xs text-slate-500">Unggah file <strong>JPG, PNG, atau PDF</strong> (maks. 5 MB), atau klik <strong>Foto Kamera HP</strong> untuk memotret KK, Akta, KTP, dan berkas lainnya secara langsung.</p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             ${[
               ['akta','Akta Kelahiran *',true],
@@ -2769,10 +2769,17 @@ function viewDaftar() {
               ['pas_foto','Pas Foto Calon Siswa *',true],
               ['ijazah_tk','Ijazah/SKL TK (Opsional)',false],
             ].map(([name,label,req]) => `
-              <div class="border border-dashed border-slate-300 rounded-xl p-4 bg-muted/40">
-                <label class="text-xs font-bold text-primary block mb-2">${label}</label>
-                <input type="file" name="${name}" ${req?'required':''} accept=".jpg,.jpeg,.pdf" onchange="previewFileLabel(this)" class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-primary file:text-white file:text-xs file:font-semibold hover:file:opacity-90">
-                <div class="file-meta text-[11px] text-slate-500 mt-1.5">Belum ada file dipilih.</div>
+              <div class="border border-dashed border-slate-300 rounded-xl p-4 bg-muted/40 space-y-2">
+                <label class="text-xs font-bold text-primary block">${label}</label>
+                <input id="ppdb-file-${name}" type="file" name="${name}" ${req?'required':''} accept="image/*,.pdf,application/pdf" onchange="previewFileLabel(this)" class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-primary file:text-white file:text-xs file:font-semibold hover:file:opacity-90">
+                <div class="flex flex-wrap items-center gap-2">
+                  <label class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5 transition">
+                    <i data-lucide="camera" class="w-3.5 h-3.5"></i> Foto Kamera HP
+                    <input type="file" accept="image/*" capture="environment" onchange="capturePpdbPhotoIntoInput(this, 'ppdb-file-${name}')" class="hidden">
+                  </label>
+                  <span class="text-[10px] text-slate-500">Langsung buka kamera di HP</span>
+                </div>
+                <div class="file-meta text-[11px] text-slate-500">Belum ada file dipilih.</div>
               </div>
             `).join('')}
           </div>
@@ -2838,6 +2845,28 @@ function moveStep(delta) {
   document.getElementById('btn-next').classList.toggle('hidden', STATE.formStep === 4);
   document.getElementById('btn-submit').classList.toggle('hidden', STATE.formStep !== 4);
   window.scrollTo({ top: 180, behavior: 'smooth' });
+}
+
+function capturePpdbPhotoIntoInput(camInput, targetId) {
+  const file = camInput.files && camInput.files[0];
+  if (!file) return;
+  const target = document.getElementById(targetId);
+  if (!target) return;
+  try {
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    target.files = dt.files;
+    if (typeof previewFileLabel === 'function') previewFileLabel(target);
+    const meta = target.closest('div')?.querySelector('.file-meta');
+    if (meta && file.type && file.type.startsWith('image/')) {
+      const url = URL.createObjectURL(file);
+      meta.innerHTML = `<div class="flex items-center gap-2 mt-1"><img src="${url}" alt="Pratinjau" class="w-10 h-10 rounded-lg object-cover border border-black/10"><span class="text-emerald-700 font-semibold truncate">${esc(file.name)} (${Math.max(1, Math.round(file.size/1024))} KB)</span></div>`;
+    }
+    showToast('Foto berkas berhasil diambil dari kamera!');
+  } catch (err) {
+    showToast('Tidak dapat melampirkan foto kamera: ' + err.message, 'error');
+  }
+  camInput.value = '';
 }
 
 async function submitRegistration(e) {
@@ -2935,11 +2964,30 @@ function viewAdminLogin() {
           <p class="text-xs text-slate-500">Khusus pengelola Website Madrasah untuk mengelola data siswa, guru, alumni, pengumuman, dan profil sekolah.</p>
         </div>
         <div><label class="text-xs font-semibold block mb-1">Username</label><input name="username" required autocomplete="username" class="input-field" placeholder="Masukkan username"></div>
-        <div><label class="text-xs font-semibold block mb-1">Password</label><input name="password" type="password" required autocomplete="current-password" class="input-field" placeholder="Masukkan password"></div>
+        <div>
+          <label class="text-xs font-semibold block mb-1">Password</label>
+          <div class="relative">
+            <input id="admin-login-password" name="password" type="password" required autocomplete="current-password" class="input-field pr-10" placeholder="Masukkan password">
+            <button type="button" onclick="toggleAdminPasswordField('admin-login-password', this)" aria-label="Lihat atau sembunyikan password" title="Lihat / Sembunyikan Password" class="absolute inset-y-0 right-0 px-3 flex items-center text-slate-500 hover:text-primary cursor-pointer">
+              <i data-lucide="eye" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
         <button type="submit" class="w-full py-3 rounded-xl text-sm font-semibold btn-primary cursor-pointer">Masuk Dashboard</button>
       </form>
     </div>
   `;
+}
+
+function toggleAdminPasswordField(inputId, btn) {
+  const inp = document.getElementById(inputId);
+  if (!inp) return;
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  if (btn) {
+    btn.innerHTML = `<i data-lucide="${show ? 'eye-off' : 'eye'}" class="w-4 h-4"></i>`;
+    if (window.lucide) lucide.createIcons();
+  }
 }
 
 async function adminLoginSubmit(e) {
@@ -2951,6 +2999,7 @@ async function adminLoginSubmit(e) {
     STATE.isAdmin = true;
     STATE.currentUser = loginRes.user || null;
     if (STATE.currentUser?.role === 'operator_prestasi') STATE.adminTab = 'prestasi';
+    else if (STATE.currentUser?.role === 'operator_absensi') { STATE.adminTab = 'siswa'; if (typeof SISWA_SUBTAB !== 'undefined') SISWA_SUBTAB = 'absensi'; }
     else STATE.adminTab = 'dashboard';
     await bootstrap();
     await loadAdminRegistrations();
@@ -2998,7 +3047,7 @@ function viewAdminDashboard() {
     { id: 'kegiatan', icon: 'calendar-check-2', label: 'Pendaftaran Kegiatan', badge: pendingKegiatan, badgeCls: 'bg-amber-400 text-amber-950', roles: ['superadmin', 'admin', 'operator_ppdb'] },
     { id: 'prestasi', icon: 'trophy', label: 'Prestasi Siswa', badge: pendingPrestasi, badgeCls: 'bg-rose-500 text-white', roles: ['superadmin', 'admin', 'operator_prestasi'] },
     { id: 'guru', icon: 'user-square-2', label: 'Data Guru', badge: 0, badgeCls: '', roles: ['superadmin', 'admin'] },
-    { id: 'siswa', icon: 'id-card', label: 'Daftar Siswa', badge: (typeof getSiswaTodayPresentCount === 'function' ? getSiswaTodayPresentCount() : 0), badgeCls: 'bg-emerald-500 text-white', roles: ['superadmin', 'admin', 'operator_ppdb'] },
+    { id: 'siswa', icon: 'id-card', label: 'Daftar Siswa', badge: (typeof getSiswaTodayPresentCount === 'function' ? getSiswaTodayPresentCount() : 0), badgeCls: 'bg-emerald-500 text-white', roles: ['superadmin', 'admin', 'operator_ppdb', 'operator_absensi'] },
     { id: 'alumni', icon: 'graduation-cap', label: 'Data Alumni', badge: 0, badgeCls: '', roles: ['superadmin', 'admin'] },
     { id: 'admission', icon: 'calendar-clock', label: 'Penerimaan & Timeline', badge: 0, badgeCls: '', roles: ['superadmin', 'admin', 'operator_ppdb'] },
     { id: 'announcements', icon: 'megaphone', label: 'Pengumuman', badge: 0, badgeCls: '', roles: ['superadmin', 'admin', 'operator_ppdb'] },
@@ -5163,25 +5212,146 @@ function savePrestasiSheetUrl(e) {
   showToast('URL Google Sheets disimpan.');
 }
 
+function getPrestasiAppsScriptCode() {
+  return "/**\n * =====================================================================\n * GOOGLE APPS SCRIPT — SINKRONISASI PENUH PRESTASI SISWA (WEB ⇄ GOOGLE SHEET)\n * + SEMUA BERKAS (FOTO & SERTIFIKAT) DALAM SATU FOLDER DRIVE\n * MI Tsamrotul Huda\n * =====================================================================\n * Cara Pemasangan:\n * 1. Buka Google Sheets baru (misal: \"Data Prestasi MI Tsamrotul Huda\").\n * 2. Klik menu: Ekstensi → Apps Script.\n * 3. Hapus semua kode bawaan, lalu tempel (paste) seluruh script ini.\n * 4. Klik tombol Simpan (Ctrl + S).\n * 5. Klik tombol Terapkan (Deploy) → Deployment baru (New deployment).\n *    (Jika sudah pernah deploy: Kelola deployment → Edit → Versi baru).\n * 6. Pilih jenis: Aplikasi Web (Web app).\n *    - Jalankan sebagai (Execute as): Saya (Me)\n *    - Yang memiliki akses (Who has access): Siapa saja (Anyone)\n * 7. Klik Terapkan → Izinkan akses (Authorize access).\n * 8. Salin URL Web App yang berakhir dengan /exec.\n * 9. Buka Admin Website Madrasah → Pengaturan Apps Script →\n *    tempel URL di \"2. Tautan Apps Script Khusus Prestasi\" → Simpan Prestasi → Uji.\n * =====================================================================\n */\n\nconst SHEET_NAME_PRESTASI = 'Prestasi_Records';\nconst SHEET_NAME_KATEGORI = 'Prestasi_Categories';\nconst FOLDER_DRIVE_NAME = 'Berkas_Prestasi_MI_Tsamrotul_Huda';\n// Opsional: isi ID folder Drive jika ingin memakai folder tertentu.\nconst FOLDER_DRIVE_ID = '';\n\nconst PRESTASI_HEADERS = [\n  'ID',\n  'Timestamp',\n  'Status',\n  'Nama Siswa',\n  'Kelas',\n  'Jenis Kelamin',\n  'Sekolah / Madrasah',\n  'Nama Lomba / Kejuaraan',\n  'Bidang / Kategori',\n  'Tingkat',\n  'Peringkat / Juara',\n  'Tanggal',\n  'Penyelenggara',\n  'Pelapor',\n  'Kontak / WA',\n  'Catatan',\n  'Foto / Bukti (URL)',\n  'Sertifikat / Piagam (URL)'\n];\n\nfunction jsonOut(obj) {\n  return ContentService.createTextOutput(JSON.stringify(obj))\n    .setMimeType(ContentService.MimeType.JSON);\n}\n\nfunction asText(v) {\n  const s = (v === undefined || v === null) ? '' : String(v).trim();\n  return s ? \"'\" + s : '';\n}\n\nfunction stripQuote(v) {\n  const s = (v === undefined || v === null) ? '' : String(v).trim();\n  return s.replace(/^'/, '');\n}\n\nfunction getSinglePrestasiFolder() {\n  if (FOLDER_DRIVE_ID && FOLDER_DRIVE_ID.trim() !== '') {\n    try { return DriveApp.getFolderById(FOLDER_DRIVE_ID.trim()); } catch (e) {}\n  }\n  const root = DriveApp.getRootFolder();\n  const iter = root.getFoldersByName(FOLDER_DRIVE_NAME);\n  if (iter.hasNext()) return iter.next();\n  const created = root.createFolder(FOLDER_DRIVE_NAME);\n  try {\n    created.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);\n  } catch (e) {}\n  return created;\n}\n\nfunction getOrCreatePrestasiSheet() {\n  const ss = SpreadsheetApp.getActiveSpreadsheet();\n  let sh = ss.getSheetByName(SHEET_NAME_PRESTASI);\n  if (!sh) sh = ss.insertSheet(SHEET_NAME_PRESTASI);\n  if (sh.getLastRow() === 0) {\n    sh.appendRow(PRESTASI_HEADERS);\n    stylePrestasiHeader(sh);\n  }\n  return sh;\n}\n\nfunction getOrCreateKategoriSheet() {\n  const ss = SpreadsheetApp.getActiveSpreadsheet();\n  let sh = ss.getSheetByName(SHEET_NAME_KATEGORI);\n  if (!sh) sh = ss.insertSheet(SHEET_NAME_KATEGORI);\n  if (sh.getLastRow() === 0) {\n    sh.appendRow(['Kategori']);\n    sh.getRange(1, 1).setBackground('#B45309').setFontColor('#FFFFFF').setFontWeight('bold');\n    sh.setFrozenRows(1);\n  }\n  return sh;\n}\n\nfunction stylePrestasiHeader(sh) {\n  sh.getRange(1, 1, 1, PRESTASI_HEADERS.length)\n    .setBackground('#B45309')\n    .setFontColor('#FFFFFF')\n    .setFontWeight('bold')\n    .setVerticalAlignment('middle');\n  sh.setFrozenRows(1);\n}\n\nfunction buildPrestasiRow(r, ts) {\n  const fotoVal = String(r.foto_url || r.fotoUrl || r.photo_url || (String(r.foto || '').indexOf('http') === 0 ? r.foto : '') || '');\n  const sertVal = String(r.sertifikat_url || r.sertifikatUrl || r.certificate_url || (String(r.sertifikat || '').indexOf('http') === 0 ? r.sertifikat : '') || '');\n  return [\n    String(r.id || ('rec-' + Date.now())),\n    ts || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss'),\n    String(r.status || 'Menunggu'),\n    String(r.nama || ''),\n    String(r.kelas || ''),\n    String(r.gender || ''),\n    String(r.sekolah || 'MI Tsamrotul Huda'),\n    String(r.lomba || ''),\n    String(r.bidang || ''),\n    String(r.tingkat || ''),\n    String(r.peringkat || ''),\n    String(r.tanggal || ''),\n    String(r.penyelenggara || ''),\n    String(r.pelapor || ''),\n    asText(r.kontak),\n    String(r.catatan || ''),\n    fotoVal,\n    sertVal\n  ];\n}\n\nfunction readAllPrestasi() {\n  const sh = getOrCreatePrestasiSheet();\n  const last = sh.getLastRow();\n  let records = [];\n  if (last >= 2) {\n    const vals = sh.getRange(2, 1, last - 1, PRESTASI_HEADERS.length).getValues();\n    records = vals\n      .filter(function(r) { return String(r[3] || '').trim() !== '' || String(r[7] || '').trim() !== ''; })\n      .map(function(r, i) {\n        const fotoUrl = String(r[16] || '').trim();\n        const sertUrl = String(r[17] || '').trim();\n        return {\n          id: String(r[0] || ('sh-pr-' + i)).trim(),\n          status: String(r[2] || 'Menunggu').trim(),\n          nama: String(r[3] || ''),\n          kelas: String(r[4] || ''),\n          gender: String(r[5] || ''),\n          sekolah: String(r[6] || 'MI Tsamrotul Huda'),\n          lomba: String(r[7] || ''),\n          bidang: String(r[8] || ''),\n          tingkat: String(r[9] || ''),\n          peringkat: String(r[10] || ''),\n          tanggal: String(r[11] || ''),\n          penyelenggara: String(r[12] || ''),\n          pelapor: String(r[13] || ''),\n          kontak: stripQuote(r[14]),\n          catatan: String(r[15] || ''),\n          foto_url: fotoUrl,\n          foto: fotoUrl,\n          sertifikat_url: sertUrl,\n          sertifikat: sertUrl\n        };\n      });\n  }\n\n  const katSh = getOrCreateKategoriSheet();\n  const katLast = katSh.getLastRow();\n  let categories = [];\n  if (katLast >= 2) {\n    categories = katSh.getRange(2, 1, katLast - 1, 1).getValues()\n      .map(function(r) { return String(r[0] || '').trim(); })\n      .filter(Boolean);\n  }\n  return { records: records, categories: categories };\n}\n\nfunction doGet(e) {\n  try {\n    const action = (e && e.parameter && e.parameter.action) || 'ping';\n    const ss = SpreadsheetApp.getActiveSpreadsheet();\n    const folder = getSinglePrestasiFolder();\n\n    if (action === 'ping') {\n      return jsonOut({\n        ok: true,\n        service: 'Prestasi Siswa MI Tsamrotul Huda',\n        message: 'Apps Script Prestasi aktif (1 folder terpusat).',\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        folder_name: folder.getName(),\n        folder_url: folder.getUrl(),\n        server_time: new Date().toISOString()\n      });\n    }\n\n    if (action === 'readAll') {\n      const data = readAllPrestasi();\n      return jsonOut({\n        ok: true,\n        count: data.records.length,\n        records: data.records,\n        categories: data.categories,\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        folder_name: folder.getName(),\n        folder_url: folder.getUrl()\n      });\n    }\n\n    return jsonOut({ ok: false, error: 'Action GET tidak dikenal: ' + action });\n  } catch (err) {\n    return jsonOut({ ok: false, error: err.message });\n  }\n}\n\nfunction doPost(e) {\n  try {\n    const raw = (e && e.postData && e.postData.contents) || '{}';\n    const body = JSON.parse(raw);\n    const action = body.action || '';\n    const ss = SpreadsheetApp.getActiveSpreadsheet();\n    const folder = getSinglePrestasiFolder();\n\n    // 1. Upload foto / sertifikat ke SATU folder Google Drive\n    if (action === 'upload_file') {\n      const recId = String(body.record_id || 'PRESTASI').replace(/[^a-zA-Z0-9_-]/g, '_');\n      const docType = String(body.doc_type || 'bukti').replace(/[^a-zA-Z0-9_-]/g, '_');\n      const studentTag = String(body.student_name || '').trim().replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30);\n      const origName = String(body.file_name || (docType + '.jpg'));\n      const mimeType = String(body.mime_type || 'application/octet-stream');\n      const base64Data = String(body.base64_data || '');\n\n      if (!base64Data) return jsonOut({ ok: false, error: 'Data file base64 kosong.' });\n\n      const bytes = Utilities.base64Decode(base64Data);\n      const storedName = recId + (studentTag ? '_' + studentTag : '') + '_' + docType + '_' + origName;\n      const blob = Utilities.newBlob(bytes, mimeType, storedName);\n      const file = folder.createFile(blob);\n\n      try {\n        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);\n      } catch (shareErr) {}\n\n      return jsonOut({\n        ok: true,\n        drive_file_id: file.getId(),\n        storage_url: file.getUrl(),\n        sheet_url: ss.getUrl(),\n        folder_url: folder.getUrl(),\n        folder_name: folder.getName(),\n        file_name: storedName\n      });\n    }\n\n    // 2. Sinkronisasi SEMUA data prestasi + kategori dari Web → Google Sheet\n    if (action === 'sync_all_prestasi') {\n      const list = Array.isArray(body.records) ? body.records : [];\n      const cats = Array.isArray(body.categories) ? body.categories : [];\n      const sh = getOrCreatePrestasiSheet();\n      sh.clearContents();\n      sh.appendRow(PRESTASI_HEADERS);\n      stylePrestasiHeader(sh);\n\n      const nowStr = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');\n      if (list.length > 0) {\n        const rows = list.map(function(item) { return buildPrestasiRow(item, nowStr); });\n        sh.getRange(2, 1, rows.length, PRESTASI_HEADERS.length).setValues(rows);\n      }\n\n      if (cats.length > 0) {\n        const katSh = getOrCreateKategoriSheet();\n        katSh.clearContents();\n        katSh.appendRow(['Kategori']);\n        katSh.getRange(1, 1).setBackground('#B45309').setFontColor('#FFFFFF').setFontWeight('bold');\n        katSh.getRange(2, 1, cats.length, 1).setValues(cats.map(function(c) { return [String(c)]; }));\n      }\n\n      return jsonOut({\n        ok: true,\n        saved_count: list.length,\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        folder_name: folder.getName(),\n        folder_url: folder.getUrl(),\n        message: 'Berhasil menyimpan ' + list.length + ' data prestasi ke Google Sheet.'\n      });\n    }\n\n    return jsonOut({ ok: false, error: 'Action POST tidak dikenal: ' + action });\n  } catch (err) {\n    return jsonOut({ ok: false, error: err.message });\n  }\n}\n";
+}
+
+function downloadPrestasiAppsScript() {
+  const blob = new Blob([getPrestasiAppsScriptCode()], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'Script_Prestasi.gs';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+  showToast('File Script_Prestasi.gs berhasil diunduh.');
+}
+
+function copyPrestasiAppsScript() {
+  copyTextSafe(getPrestasiAppsScriptCode(), 'Kode Apps Script Prestasi berhasil disalin!');
+}
+
+function togglePrestasiAutoUpload(checked) {
+  const ps = loadPrestasiState();
+  ps.settings = ps.settings || {};
+  ps.settings.autoUploadDocs = !!checked;
+  savePrestasiState(ps);
+  showToast(checked ? 'Auto-upload berkas Prestasi ke 1 folder Drive diaktifkan.' : 'Auto-upload berkas Prestasi dinonaktifkan.', 'info');
+}
+
+function setPrestasiSyncStatus(text, isErr = false) {
+  const el = document.getElementById('prestasi-sync-status');
+  if (!el) return;
+  if (!text) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  el.className = 'text-[11px] font-semibold ' + (isErr ? 'text-rose-600' : 'text-amber-800');
+  el.textContent = text;
+}
+
+async function pushPrestasiToSheet() {
+  const ps = loadPrestasiState();
+  const url = String(ps.settings?.sheetApiUrl || '').trim();
+  if (!url) { showToast('Masukkan & simpan Tautan Apps Script Khusus Prestasi terlebih dahulu.', 'error'); return; }
+  const recs = Array.isArray(ps.records) ? ps.records : [];
+  if (!recs.length) { showToast('Belum ada data prestasi di web untuk dikirim ke Sheet.', 'error'); return; }
+  const autoUpload = ps.settings?.autoUploadDocs !== false;
+  try {
+    setPrestasiSyncStatus(`Memproses ${recs.length} data prestasi...`);
+    let uploadedFiles = 0;
+    if (autoUpload) {
+      for (const r of recs) {
+        for (const pair of [['foto', 'foto_url'], ['sertifikat', 'sertifikat_url']]) {
+          const rawKey = pair[0];
+          const urlKey = pair[1];
+          const val = String(r[rawKey] || '');
+          if (!r[urlKey] && val.startsWith('data:') && val.includes(',')) {
+            const mimeMatch = val.match(/^data:([^;]+);/);
+            const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+            const ext = mimeType.includes('pdf') ? 'pdf' : (mimeType.includes('png') ? 'png' : 'jpg');
+            const base64 = val.split(',')[1];
+            setPrestasiSyncStatus(`Mengunggah ${rawKey} milik ${r.nama || r.id}...`);
+            const upRes = await forwardToGAS(url, {
+              action: 'upload_file',
+              record_id: r.id || 'PRESTASI',
+              student_name: r.nama || '',
+              doc_type: rawKey,
+              file_name: `${rawKey}.${ext}`,
+              mime_type: mimeType,
+              base64_data: base64,
+            });
+            if (upRes && upRes.ok && upRes.storage_url) {
+              r[urlKey] = upRes.storage_url;
+              uploadedFiles++;
+              if (upRes.folder_url) ps.settings.driveFolderUrl = upRes.folder_url;
+              if (upRes.sheet_url) ps.settings.sheetUrl = upRes.sheet_url;
+            }
+          }
+        }
+      }
+      savePrestasiState(ps);
+    }
+    setPrestasiSyncStatus(`Menyimpan ${recs.length} baris prestasi & kategori ke Google Sheet...`);
+    const res = await forwardToGAS(url, {
+      action: 'sync_all_prestasi',
+      records: recs,
+      categories: Array.isArray(ps.categories) ? ps.categories : [],
+    });
+    if (!res || res.ok === false) throw new Error((res && res.error) || 'Respons tidak valid dari Apps Script Prestasi.');
+    ps.settings = ps.settings || {};
+    ps.settings.lastSync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+    if (res.folder_url) ps.settings.driveFolderUrl = res.folder_url;
+    if (res.sheet_url) ps.settings.sheetUrl = res.sheet_url;
+    savePrestasiState(ps);
+    const msg = `Berhasil mengirim ${res.saved_count ?? recs.length} data prestasi ke Google Sheet` + (uploadedFiles ? ` (+${uploadedFiles} berkas ke 1 folder Drive).` : '.');
+    showToast(msg);
+    setPrestasiSyncStatus(msg, false);
+    render();
+  } catch (err) {
+    const errMsg = 'Gagal kirim Prestasi ke Sheet: ' + (err.message || err);
+    showToast(errMsg, 'error');
+    setPrestasiSyncStatus(errMsg, true);
+  }
+}
+
 async function pullPrestasiFromSheets() {
   const ps = loadPrestasiState();
-  const url = (ps.settings.sheetApiUrl || '').trim();
-  if (!url) { showToast('Masukkan URL Web App Google Sheets terlebih dahulu.', 'error'); return; }
+  const url = String(ps.settings?.sheetApiUrl || '').trim();
+  if (!url) { showToast('Masukkan URL Web App Google Sheets Prestasi terlebih dahulu.', 'error'); return; }
   try {
+    setPrestasiSyncStatus('Mengambil data prestasi dari Google Sheet...');
     const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=readAll');
     const json = await res.json();
-    if (Array.isArray(json.records)) {
-      ps.records = json.records;
-      if (Array.isArray(json.categories) && json.categories.length) ps.categories = json.categories;
-      ps.settings.lastSync = new Date().toLocaleString('id-ID');
+    if (json && (json.folder_url || json.sheet_url)) {
+      ps.settings = ps.settings || {};
+      if (json.folder_url) ps.settings.driveFolderUrl = json.folder_url;
+      if (json.sheet_url) ps.settings.sheetUrl = json.sheet_url;
       savePrestasiState(ps);
-      showToast('Data berhasil disinkronkan dari Google Sheets.');
-      render();
+    }
+    if (Array.isArray(json.records)) {
+      showConfirmModal(
+        `Pulihkan ${json.records.length} Data Prestasi dari Google Sheet?`,
+        `Ditemukan ${json.records.length} data prestasi siswa di Google Sheet. Data prestasi di web akan diperbarui mengikuti Google Sheet. Lanjutkan?`,
+        () => {
+          const fresh = loadPrestasiState();
+          fresh.records = json.records;
+          if (Array.isArray(json.categories) && json.categories.length) fresh.categories = json.categories;
+          fresh.settings = fresh.settings || {};
+          fresh.settings.lastSync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+          if (json.folder_url) fresh.settings.driveFolderUrl = json.folder_url;
+          if (json.sheet_url) fresh.settings.sheetUrl = json.sheet_url;
+          savePrestasiState(fresh);
+          showToast(`${json.records.length} data prestasi berhasil dipulihkan dari Google Sheets.`);
+          render();
+        },
+        'Ya, Pulihkan'
+      );
     } else {
+      setPrestasiSyncStatus('Format respons Sheets tidak sesuai.', true);
       showToast('Format respons Sheets tidak sesuai.', 'error');
     }
   } catch (err) {
-    showToast('Gagal terhubung ke Google Sheets. Periksa URL & izin CORS.', 'error');
+    setPrestasiSyncStatus('Gagal terhubung ke Google Sheets Prestasi.', true);
+    showToast('Gagal terhubung ke Google Sheets. Periksa URL & izin deployment Anyone.', 'error');
   }
 }
 
@@ -5240,6 +5410,7 @@ function roleLabel(role) {
     admin: 'Admin Lengkap',
     operator_ppdb: 'Operator PPDB',
     operator_prestasi: 'Operator Prestasi',
+    operator_absensi: 'Petugas Absensi Siswa',
   };
   return map[role] || 'Admin';
 }
@@ -5268,6 +5439,20 @@ function ensureAdminUsers(db) {
         created_at: new Date().toISOString().slice(0, 10),
       }
     ];
+    saveDB(db);
+  }
+  if (!db.admin_users.some(u => u && (u.username === 'presensi' || u.id === 'usr-presensi'))) {
+    db.admin_users.push({
+      id: 'usr-presensi',
+      username: 'presensi',
+      full_name: 'Admin Presensi Siswa',
+      role: 'operator_absensi',
+      allowed_menus: ['siswa'],
+      password_plain: 'Presensi2026!',
+      password_hash: '',
+      active: true,
+      created_at: new Date().toISOString().slice(0, 10),
+    });
     saveDB(db);
   }
   return db.admin_users;
@@ -5404,6 +5589,7 @@ function adminSuperAdminHTML() {
               <select name="role" onchange="presetCreateMenuCheckboxes(this.value)" class="input-field py-2">
                 <option value="operator_prestasi">Operator Prestasi</option>
                 <option value="operator_ppdb">Operator PPDB</option>
+                <option value="operator_absensi">Petugas Absensi Siswa</option>
                 <option value="admin">Admin Lengkap</option>
                 <option value="superadmin">Super Admin (Akses Penuh)</option>
               </select>
@@ -5510,7 +5696,14 @@ function adminSuperAdminHTML() {
               ${db.settings?.last_ppdb_sync ? `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-semibold shrink-0">Sinkron: ${esc(db.settings.last_ppdb_sync)}</span>` : ''}
             </div>
             <form onsubmit="saveSeparateGasUrl(event, 'ppdb')" class="space-y-2.5">
-              <input name="gas_url" value="${esc(ppdbGas)}" class="input-field py-2 text-xs font-mono" placeholder="https://script.google.com/macros/s/PPDB.../exec">
+              <div>
+                <label class="text-[10px] font-bold uppercase tracking-wide text-slate-500 block mb-1">URL Web App Apps Script PPDB (/exec)</label>
+                <input name="gas_url" value="${esc(ppdbGas)}" class="input-field py-2 text-xs font-mono" placeholder="https://script.google.com/macros/s/PPDB.../exec">
+              </div>
+              <div>
+                <label class="text-[10px] font-bold uppercase tracking-wide text-slate-500 block mb-1">Link Google Sheet PPDB (otomatis terisi saat Uji / bisa isi manual)</label>
+                <input name="ppdb_sheet_url" value="${esc(db.settings?.ppdb_sheet_url || '')}" class="input-field py-2 text-xs font-mono" placeholder="https://docs.google.com/spreadsheets/d/...">
+              </div>
               <label class="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
                 <input type="checkbox" ${db.settings?.ppdb_auto_upload_docs !== false ? 'checked' : ''} onchange="togglePpdbAutoUpload(this.checked)" class="w-3.5 h-3.5 rounded accent-emerald-600">
                 <span>Otomatis upload berkas lokal (KK, Akta, dll.) ke 1 folder Drive saat kirim ke Sheet</span>
@@ -5520,27 +5713,62 @@ function adminSuperAdminHTML() {
                 <button type="button" onclick="testAppsScriptConnectionByType('ppdb')" class="px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-200 text-emerald-800 hover:bg-emerald-50 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="wifi" class="w-3.5 h-3.5"></i> Uji</button>
                 <button type="button" onclick="pushPpdbToSheet()" class="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i> Kirim Web → Sheet</button>
                 <button type="button" onclick="pullPpdbFromSheet()" class="px-3 py-2 rounded-xl text-xs font-bold bg-sky-600 text-white hover:bg-sky-700 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="cloud-download" class="w-3.5 h-3.5"></i> Pulihkan Sheet → Web</button>
-                ${db.settings?.ppdb_drive_folder_url ? `<a href="${esc(db.settings.ppdb_drive_folder_url)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-semibold border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 inline-flex items-center gap-1"><i data-lucide="folder-open" class="w-3.5 h-3.5"></i> Folder Drive</a>` : ''}
+              </div>
+              <div class="flex flex-wrap gap-2 pt-2 border-t border-black/5">
+                ${db.settings?.ppdb_sheet_url
+                  ? `<a href="${esc(db.settings.ppdb_sheet_url)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-bold bg-green-700 text-white hover:bg-green-800 inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Buka Google Sheet</a>`
+                  : `<a href="https://sheets.google.com" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-semibold border border-green-300 bg-green-50 text-green-900 hover:bg-green-100 inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Buka Google Sheets</a>`}
+                ${db.settings?.ppdb_drive_folder_url
+                  ? `<a href="${esc(db.settings.ppdb_drive_folder_url)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-semibold border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 inline-flex items-center gap-1.5"><i data-lucide="folder-open" class="w-3.5 h-3.5"></i> Folder Drive</a>`
+                  : ''}
+                <button type="button" onclick="downloadPpdbAppsScript()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-primary/25 bg-white text-primary hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="download" class="w-3.5 h-3.5"></i> Download Script (.gs)</button>
+                <button type="button" onclick="copyPpdbAppsScript()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-black/10 bg-white text-slate-700 hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="copy" class="w-3.5 h-3.5"></i> Salin Script</button>
               </div>
               <div id="ppdb-sync-status" class="text-[11px] text-slate-500 hidden"></div>
             </form>
           </div>
 
           <div class="card-soft p-5 space-y-3 border-t-4 border-amber-500">
-            <div class="flex items-center gap-2.5">
-              <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0"><i data-lucide="trophy" class="w-4 h-4"></i></div>
-              <div>
-                <h3 class="font-heading font-bold text-sm text-primary">2. Tautan Apps Script Khusus Prestasi</h3>
-                <p class="text-[11px] text-slate-500">Hanya untuk pendataan kejuaraan, kategori, & foto siswa prestasi.</p>
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0"><i data-lucide="trophy" class="w-4 h-4"></i></div>
+                <div>
+                  <h3 class="font-heading font-bold text-sm text-primary">2. Tautan Apps Script Khusus Prestasi</h3>
+                  <p class="text-[11px] text-slate-500">Sinkron penuh Web ⇄ Google Sheet + foto & sertifikat prestasi dalam 1 folder Drive.</p>
+                </div>
               </div>
+              ${ps.settings?.lastSync ? `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-semibold shrink-0">Sinkron: ${esc(ps.settings.lastSync)}</span>` : ''}
             </div>
             <form onsubmit="saveSeparateGasUrl(event, 'prestasi')" class="space-y-2.5">
-              <input name="gas_url" value="${esc(prestasiGas)}" class="input-field py-2 text-xs font-mono" placeholder="https://script.google.com/macros/s/PRESTASI.../exec">
-              <div class="flex flex-wrap gap-2">
-                <button type="submit" class="px-3.5 py-2 rounded-xl text-xs font-bold btn-primary inline-flex items-center gap-1.5"><i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan Prestasi</button>
-                <button type="button" onclick="testAppsScriptConnectionByType('prestasi')" class="px-3 py-2 rounded-xl text-xs font-semibold border border-amber-200 text-amber-800 hover:bg-amber-50 inline-flex items-center gap-1"><i data-lucide="wifi" class="w-3.5 h-3.5"></i> Uji</button>
-                <button type="button" onclick="pullPrestasiFromSheets()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-primary/25 text-primary hover:bg-emerald-50 inline-flex items-center gap-1"><i data-lucide="download" class="w-3.5 h-3.5"></i> Tarik Prestasi</button>
+              <div>
+                <label class="text-[10px] font-bold uppercase tracking-wide text-slate-500 block mb-1">URL Web App Apps Script Prestasi (/exec)</label>
+                <input name="gas_url" value="${esc(prestasiGas)}" class="input-field py-2 text-xs font-mono" placeholder="https://script.google.com/macros/s/PRESTASI.../exec">
               </div>
+              <div>
+                <label class="text-[10px] font-bold uppercase tracking-wide text-slate-500 block mb-1">Link Google Sheet Prestasi (otomatis terisi saat Uji / bisa isi manual)</label>
+                <input name="prestasi_sheet_url" value="${esc(ps.settings?.sheetUrl || '')}" class="input-field py-2 text-xs font-mono" placeholder="https://docs.google.com/spreadsheets/d/...">
+              </div>
+              <label class="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
+                <input type="checkbox" ${ps.settings?.autoUploadDocs !== false ? 'checked' : ''} onchange="togglePrestasiAutoUpload(this.checked)" class="w-3.5 h-3.5 rounded accent-amber-600">
+                <span>Otomatis upload foto/sertifikat lokal ke 1 folder Drive saat kirim ke Sheet</span>
+              </label>
+              <div class="flex flex-wrap gap-2">
+                <button type="submit" class="px-3.5 py-2 rounded-xl text-xs font-bold btn-primary inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan Prestasi</button>
+                <button type="button" onclick="testAppsScriptConnectionByType('prestasi')" class="px-3 py-2 rounded-xl text-xs font-semibold border border-amber-200 text-amber-800 hover:bg-amber-50 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="wifi" class="w-3.5 h-3.5"></i> Uji</button>
+                <button type="button" onclick="pushPrestasiToSheet()" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i> Kirim Web → Sheet</button>
+                <button type="button" onclick="pullPrestasiFromSheets()" class="px-3 py-2 rounded-xl text-xs font-bold bg-sky-600 text-white hover:bg-sky-700 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="cloud-download" class="w-3.5 h-3.5"></i> Pulihkan Sheet → Web</button>
+              </div>
+              <div class="flex flex-wrap gap-2 pt-2 border-t border-black/5">
+                ${ps.settings?.sheetUrl
+                  ? `<a href="${esc(ps.settings.sheetUrl)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-bold bg-green-700 text-white hover:bg-green-800 inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Buka Google Sheet</a>`
+                  : `<a href="https://sheets.google.com" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-semibold border border-green-300 bg-green-50 text-green-900 hover:bg-green-100 inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Buka Google Sheets</a>`}
+                ${ps.settings?.driveFolderUrl
+                  ? `<a href="${esc(ps.settings.driveFolderUrl)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-semibold border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 inline-flex items-center gap-1.5"><i data-lucide="folder-open" class="w-3.5 h-3.5"></i> Folder Drive</a>`
+                  : ''}
+                <button type="button" onclick="downloadPrestasiAppsScript()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-primary/25 bg-white text-primary hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="download" class="w-3.5 h-3.5"></i> Download Script (.gs)</button>
+                <button type="button" onclick="copyPrestasiAppsScript()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-black/10 bg-white text-slate-700 hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="copy" class="w-3.5 h-3.5"></i> Salin Script</button>
+              </div>
+              <div id="prestasi-sync-status" class="text-[11px] text-slate-500 hidden"></div>
             </form>
           </div>
         </div>
@@ -5570,6 +5798,127 @@ function adminSuperAdminHTML() {
             <button type="button" onclick="createCloudSnapshotNow()" class="px-4 py-2.5 rounded-xl text-xs font-semibold border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 inline-flex items-center gap-1.5"><i data-lucide="history" class="w-4 h-4"></i> Buat Snapshot Pemulihan</button>
             <button type="button" onclick="loadCloudSnapshots()" class="px-3.5 py-2.5 rounded-xl text-xs font-semibold border border-black/10 hover:bg-muted inline-flex items-center gap-1.5"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Cek Daftar Snapshot</button>
           </div>
+        </div>
+
+        <!-- 4 & 5: Tautan Apps Script Khusus SISWA & ALUMNI (sama persis seperti PPDB) -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="card-soft p-5 space-y-3 border-t-4 border-teal-600">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center shrink-0"><i data-lucide="id-card" class="w-4 h-4"></i></div>
+                <div>
+                  <h3 class="font-heading font-bold text-sm text-primary">4. Tautan Apps Script Khusus Siswa & Absensi</h3>
+                  <p class="text-[11px] text-slate-500">Upload & sinkron Daftar Siswa + rekap Absensi Masuk Web ⇄ Google Sheet.</p>
+                </div>
+              </div>
+              ${db.settings?.last_siswa_sync ? `<span class="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-semibold shrink-0">Sinkron: ${esc(db.settings.last_siswa_sync)}</span>` : ''}
+            </div>
+            <form onsubmit="saveSeparateGasUrl(event, 'siswa')" class="space-y-2.5">
+              <div>
+                <label class="text-[10px] font-bold uppercase tracking-wide text-slate-500 block mb-1">URL Web App Apps Script Siswa (/exec)</label>
+                <input name="gas_url" value="${esc(db.settings?.siswa_gas_url || '')}" class="input-field py-2 text-xs font-mono" placeholder="https://script.google.com/macros/s/SISWA.../exec">
+              </div>
+              <div>
+                <label class="text-[10px] font-bold uppercase tracking-wide text-slate-500 block mb-1">Link Google Sheet Siswa (otomatis terisi saat Uji / bisa isi manual)</label>
+                <input name="siswa_sheet_url" value="${esc(db.settings?.siswa_sheet_url || '')}" class="input-field py-2 text-xs font-mono" placeholder="https://docs.google.com/spreadsheets/d/...">
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button type="submit" class="px-3.5 py-2 rounded-xl text-xs font-bold btn-primary inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan Siswa</button>
+                <button type="button" onclick="testAppsScriptConnectionByType('siswa')" class="px-3 py-2 rounded-xl text-xs font-semibold border border-teal-200 text-teal-800 hover:bg-teal-50 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="wifi" class="w-3.5 h-3.5"></i> Uji</button>
+                <button type="button" onclick="pushSiswaToSheet()" class="px-3 py-2 rounded-xl text-xs font-bold bg-teal-600 text-white hover:bg-teal-700 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i> Kirim Web → Sheet</button>
+                <button type="button" onclick="pullSiswaFromSheet()" class="px-3 py-2 rounded-xl text-xs font-bold bg-sky-600 text-white hover:bg-sky-700 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="cloud-download" class="w-3.5 h-3.5"></i> Pulihkan Sheet → Web</button>
+              </div>
+              <div class="flex flex-wrap gap-2 pt-2 border-t border-black/5">
+                ${db.settings?.siswa_sheet_url
+                  ? `<a href="${esc(db.settings.siswa_sheet_url)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-bold bg-green-700 text-white hover:bg-green-800 inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Buka Google Sheet</a>`
+                  : `<a href="https://sheets.google.com" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-semibold border border-green-300 bg-green-50 text-green-900 hover:bg-green-100 inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Buka Google Sheets</a>`}
+                ${db.settings?.siswa_drive_folder_url
+                  ? `<a href="${esc(db.settings.siswa_drive_folder_url)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-semibold border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 inline-flex items-center gap-1.5"><i data-lucide="folder-open" class="w-3.5 h-3.5"></i> Folder Drive</a>`
+                  : ''}
+                <button type="button" onclick="downloadSiswaAppsScript()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-primary/25 bg-white text-primary hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="download" class="w-3.5 h-3.5"></i> Download Script (.gs)</button>
+                <button type="button" onclick="copySiswaAppsScript()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-black/10 bg-white text-slate-700 hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="copy" class="w-3.5 h-3.5"></i> Salin Script</button>
+              </div>
+              <div id="siswa-sync-status" class="text-[11px] text-slate-500 hidden"></div>
+            </form>
+          </div>
+
+          <div class="card-soft p-5 space-y-3 border-t-4 border-sky-600">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-xl bg-sky-100 text-sky-800 flex items-center justify-center shrink-0"><i data-lucide="graduation-cap" class="w-4 h-4"></i></div>
+                <div>
+                  <h3 class="font-heading font-bold text-sm text-primary">5. Tautan Apps Script Khusus Alumni</h3>
+                  <p class="text-[11px] text-slate-500">Sinkron penuh Data Alumni (No HP, Cita-Cita, Foto dalam 1 folder Drive) Web ⇄ Sheet.</p>
+                </div>
+              </div>
+              ${db.settings?.last_alumni_sync ? `<span class="px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-semibold shrink-0">Sinkron: ${esc(db.settings.last_alumni_sync)}</span>` : ''}
+            </div>
+            <form onsubmit="saveSeparateGasUrl(event, 'alumni')" class="space-y-2.5">
+              <div>
+                <label class="text-[10px] font-bold uppercase tracking-wide text-slate-500 block mb-1">URL Web App Apps Script Alumni (/exec)</label>
+                <input name="gas_url" value="${esc(db.settings?.alumni_gas_url || '')}" class="input-field py-2 text-xs font-mono" placeholder="https://script.google.com/macros/s/ALUMNI.../exec">
+              </div>
+              <div>
+                <label class="text-[10px] font-bold uppercase tracking-wide text-slate-500 block mb-1">Link Google Sheet Alumni (otomatis terisi saat Uji / bisa isi manual)</label>
+                <input name="alumni_sheet_url" value="${esc(db.settings?.alumni_sheet_url || '')}" class="input-field py-2 text-xs font-mono" placeholder="https://docs.google.com/spreadsheets/d/...">
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button type="submit" class="px-3.5 py-2 rounded-xl text-xs font-bold btn-primary inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan Alumni</button>
+                <button type="button" onclick="testAppsScriptConnectionByType('alumni')" class="px-3 py-2 rounded-xl text-xs font-semibold border border-sky-200 text-sky-800 hover:bg-sky-50 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="wifi" class="w-3.5 h-3.5"></i> Uji</button>
+                <button type="button" onclick="pushAlumniToSheet()" class="px-3 py-2 rounded-xl text-xs font-bold bg-sky-600 text-white hover:bg-sky-700 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i> Kirim Web → Sheet</button>
+                <button type="button" onclick="pullAlumniFromSheet2()" class="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="cloud-download" class="w-3.5 h-3.5"></i> Pulihkan Sheet → Web</button>
+              </div>
+              <div class="flex flex-wrap gap-2 pt-2 border-t border-black/5">
+                ${db.settings?.alumni_sheet_url
+                  ? `<a href="${esc(db.settings.alumni_sheet_url)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-bold bg-green-700 text-white hover:bg-green-800 inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Buka Google Sheet</a>`
+                  : `<a href="https://sheets.google.com" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-semibold border border-green-300 bg-green-50 text-green-900 hover:bg-green-100 inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Buka Google Sheets</a>`}
+                ${db.settings?.alumni_drive_folder_url
+                  ? `<a href="${esc(db.settings.alumni_drive_folder_url)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-semibold border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 inline-flex items-center gap-1.5"><i data-lucide="folder-open" class="w-3.5 h-3.5"></i> Folder Drive</a>`
+                  : ''}
+                <button type="button" onclick="downloadAlumniAppsScript()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-primary/25 bg-white text-primary hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="download" class="w-3.5 h-3.5"></i> Download Script (.gs)</button>
+                <button type="button" onclick="copyAlumniAppsScript()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-black/10 bg-white text-slate-700 hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="copy" class="w-3.5 h-3.5"></i> Salin Script</button>
+              </div>
+              <div id="alumni-sync-status" class="text-[11px] text-slate-500 hidden"></div>
+            </form>
+          </div>
+        </div>
+
+        <!-- 6: Tautan Apps Script Khusus PENDAFTARAN KEGIATAN -->
+        <div class="card-soft p-5 space-y-3 border-t-4 border-orange-500">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-xl bg-orange-100 text-orange-800 flex items-center justify-center shrink-0"><i data-lucide="calendar-check-2" class="w-4 h-4"></i></div>
+              <div>
+                <h3 class="font-heading font-bold text-sm text-primary">6. Tautan Apps Script Khusus Pendaftaran Kegiatan</h3>
+                <p class="text-[11px] text-slate-500">Sinkron penuh data pendaftar, kolom formulir dinamis & No. WA Narahubung Web ⇄ Google Sheet.</p>
+              </div>
+            </div>
+            ${db.settings?.last_kegiatan_sync ? `<span class="px-2 py-0.5 rounded-full bg-orange-50 text-orange-800 border border-orange-200 text-[10px] font-semibold shrink-0">Sinkron: ${esc(db.settings.last_kegiatan_sync)}</span>` : ''}
+          </div>
+          <form onsubmit="saveSeparateGasUrl(event, 'kegiatan')" class="space-y-2.5">
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+              <div>
+                <label class="text-[10px] font-bold uppercase tracking-wide text-slate-500 block mb-1">URL Web App Apps Script Kegiatan (/exec)</label>
+                <input name="gas_url" value="${esc(db.settings?.kegiatan_gas_url || '')}" class="input-field py-2 text-xs font-mono" placeholder="https://script.google.com/macros/s/KEGIATAN.../exec">
+              </div>
+              <div>
+                <label class="text-[10px] font-bold uppercase tracking-wide text-slate-500 block mb-1">Link Google Sheet Kegiatan (otomatis terisi saat Uji / bisa isi manual)</label>
+                <input name="kegiatan_sheet_url" value="${esc(db.settings?.kegiatan_sheet_url || '')}" class="input-field py-2 text-xs font-mono" placeholder="https://docs.google.com/spreadsheets/d/...">
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="submit" class="px-3.5 py-2 rounded-xl text-xs font-bold btn-primary inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="save" class="w-3.5 h-3.5"></i> Simpan Kegiatan</button>
+              <button type="button" onclick="testAppsScriptConnectionByType('kegiatan')" class="px-3 py-2 rounded-xl text-xs font-semibold border border-orange-200 text-orange-800 hover:bg-orange-50 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="wifi" class="w-3.5 h-3.5"></i> Uji</button>
+              <button type="button" onclick="pushKegiatanToSheet()" class="px-3 py-2 rounded-xl text-xs font-bold bg-orange-600 text-white hover:bg-orange-700 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i> Kirim Web → Sheet</button>
+              <button type="button" onclick="pullKegiatanFromSheet()" class="px-3 py-2 rounded-xl text-xs font-bold bg-sky-600 text-white hover:bg-sky-700 inline-flex items-center gap-1 cursor-pointer"><i data-lucide="cloud-download" class="w-3.5 h-3.5"></i> Pulihkan Sheet → Web</button>
+              ${db.settings?.kegiatan_sheet_url
+                ? `<a href="${esc(db.settings.kegiatan_sheet_url)}" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-bold bg-green-700 text-white hover:bg-green-800 inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Buka Google Sheet</a>`
+                : `<a href="https://sheets.google.com" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-xs font-semibold border border-green-300 bg-green-50 text-green-900 hover:bg-green-100 inline-flex items-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Buka Google Sheets</a>`}
+              <button type="button" onclick="downloadKegiatanAppsScript()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-primary/25 bg-white text-primary hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="download" class="w-3.5 h-3.5"></i> Download Script (.gs)</button>
+              <button type="button" onclick="copyKegiatanAppsScript()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-black/10 bg-white text-slate-700 hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="copy" class="w-3.5 h-3.5"></i> Salin Script</button>
+            </div>
+            <div id="kegiatan-sync-status" class="text-[11px] text-slate-500 hidden"></div>
+          </form>
         </div>
 
         <!-- Pemulihan Data (Cloud Snapshot + Checkpoint Lokal) -->
@@ -6118,18 +6467,55 @@ function saveSeparateGasUrl(e, type) {
   e.preventDefault();
   const url = String(new FormData(e.target).get('gas_url') || '').trim();
   if (type === 'ppdb') {
+    const fd = new FormData(e.target);
+    const sheetUrl = String(fd.get('ppdb_sheet_url') || '').trim();
     const db = loadDB();
     db.settings = db.settings || {};
     db.settings.gas_webhook_url = url;
+    db.settings.ppdb_sheet_url = sheetUrl;
     saveDB(db);
     STATE.settings.gas_webhook_url = url;
-    showToast('Tautan Apps Script khusus PPDB berhasil disimpan.');
+    STATE.settings.ppdb_sheet_url = sheetUrl;
+    showToast('Tautan Apps Script & Google Sheet khusus PPDB berhasil disimpan.');
   } else if (type === 'prestasi') {
+    const fd = new FormData(e.target);
+    const sheetUrl = String(fd.get('prestasi_sheet_url') || '').trim();
     const ps = loadPrestasiState();
     ps.settings = ps.settings || {};
     ps.settings.sheetApiUrl = url;
+    ps.settings.sheetUrl = sheetUrl;
     savePrestasiState(ps);
-    showToast('Tautan Apps Script khusus Prestasi berhasil disimpan.');
+    showToast('Tautan Apps Script & Google Sheet khusus Prestasi berhasil disimpan.');
+  } else if (type === 'siswa') {
+    const fd = new FormData(e.target);
+    const db = loadDB();
+    db.settings = db.settings || {};
+    db.settings.siswa_gas_url = url;
+    db.settings.siswa_sheet_url = String(fd.get('siswa_sheet_url') || '').trim();
+    saveDB(db);
+    STATE.settings.siswa_gas_url = url;
+    STATE.settings.siswa_sheet_url = db.settings.siswa_sheet_url;
+    showToast('Tautan Apps Script & Google Sheet khusus Siswa berhasil disimpan.');
+  } else if (type === 'kegiatan') {
+    const fd = new FormData(e.target);
+    const db = loadDB();
+    db.settings = db.settings || {};
+    db.settings.kegiatan_gas_url = url;
+    db.settings.kegiatan_sheet_url = String(fd.get('kegiatan_sheet_url') || '').trim();
+    saveDB(db);
+    STATE.settings.kegiatan_gas_url = url;
+    STATE.settings.kegiatan_sheet_url = db.settings.kegiatan_sheet_url;
+    showToast('Tautan Apps Script & Google Sheet khusus Pendaftaran Kegiatan berhasil disimpan.');
+  } else if (type === 'alumni') {
+    const fd = new FormData(e.target);
+    const db = loadDB();
+    db.settings = db.settings || {};
+    db.settings.alumni_gas_url = url;
+    db.settings.alumni_sheet_url = String(fd.get('alumni_sheet_url') || '').trim();
+    saveDB(db);
+    STATE.settings.alumni_gas_url = url;
+    STATE.settings.alumni_sheet_url = db.settings.alumni_sheet_url;
+    showToast('Tautan Apps Script & Google Sheet khusus Alumni berhasil disimpan.');
   } else {
     const db = loadDB();
     db.settings = db.settings || {};
@@ -6147,18 +6533,48 @@ async function testAppsScriptConnectionByType(type) {
     ? String(db.settings?.gas_webhook_url || '').trim()
     : type === 'prestasi'
       ? String(ps.settings?.sheetApiUrl || '').trim()
-      : String(db.settings?.unified_gas_url || '').trim();
-  const label = type === 'ppdb' ? 'PPDB' : type === 'prestasi' ? 'Prestasi' : 'Semua Data';
+      : type === 'siswa'
+        ? String(db.settings?.siswa_gas_url || '').trim()
+        : type === 'alumni'
+          ? String(db.settings?.alumni_gas_url || '').trim()
+          : type === 'kegiatan'
+            ? String(db.settings?.kegiatan_gas_url || '').trim()
+            : String(db.settings?.unified_gas_url || '').trim();
+  const label = type === 'ppdb' ? 'PPDB' : type === 'prestasi' ? 'Prestasi' : type === 'siswa' ? 'Siswa & Absensi' : type === 'alumni' ? 'Alumni' : type === 'kegiatan' ? 'Pendaftaran Kegiatan' : 'Semua Data';
   if (!url) { showToast(`Masukkan & simpan tautan Apps Script ${label} terlebih dahulu.`, 'error'); return; }
   try {
     const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=ping');
     const json = await res.json();
     if (json.ok !== false) {
-      if (type === 'ppdb' && json.folder_url) {
+      if (type === 'ppdb' && (json.folder_url || json.sheet_url)) {
         db.settings = db.settings || {};
-        db.settings.ppdb_drive_folder_url = json.folder_url;
+        if (json.folder_url) { db.settings.ppdb_drive_folder_url = json.folder_url; STATE.settings.ppdb_drive_folder_url = json.folder_url; }
+        if (json.sheet_url) { db.settings.ppdb_sheet_url = json.sheet_url; STATE.settings.ppdb_sheet_url = json.sheet_url; }
         saveDB(db);
-        STATE.settings.ppdb_drive_folder_url = json.folder_url;
+        render();
+      } else if (type === 'prestasi' && (json.folder_url || json.sheet_url)) {
+        ps.settings = ps.settings || {};
+        if (json.folder_url) ps.settings.driveFolderUrl = json.folder_url;
+        if (json.sheet_url) ps.settings.sheetUrl = json.sheet_url;
+        savePrestasiState(ps);
+        render();
+      } else if (type === 'siswa' && (json.folder_url || json.sheet_url)) {
+        db.settings = db.settings || {};
+        if (json.folder_url) { db.settings.siswa_drive_folder_url = json.folder_url; STATE.settings.siswa_drive_folder_url = json.folder_url; }
+        if (json.sheet_url) { db.settings.siswa_sheet_url = json.sheet_url; STATE.settings.siswa_sheet_url = json.sheet_url; }
+        saveDB(db);
+        render();
+      } else if (type === 'alumni' && (json.folder_url || json.sheet_url)) {
+        db.settings = db.settings || {};
+        if (json.folder_url) { db.settings.alumni_drive_folder_url = json.folder_url; STATE.settings.alumni_drive_folder_url = json.folder_url; }
+        if (json.sheet_url) { db.settings.alumni_sheet_url = json.sheet_url; STATE.settings.alumni_sheet_url = json.sheet_url; }
+        saveDB(db);
+        render();
+      } else if (type === 'kegiatan' && json.sheet_url) {
+        db.settings = db.settings || {};
+        db.settings.kegiatan_sheet_url = json.sheet_url;
+        STATE.settings.kegiatan_sheet_url = json.sheet_url;
+        saveDB(db);
         render();
       }
       showToast(`Koneksi Apps Script ${label} berhasil!`);
@@ -6169,6 +6585,26 @@ async function testAppsScriptConnectionByType(type) {
   }
 }
 
+
+
+function getPpdbAppsScriptCode() {
+  return "/**\n * =====================================================================\n * GOOGLE APPS SCRIPT — SINKRONISASI PENUH PPDB (WEB ⇄ GOOGLE SHEET)\n * + SEMUA BERKAS (KK, AKTA, KTP, FOTO, IJAZAH) DALAM SATU FOLDER DRIVE\n * MI Tsamrotul Huda\n * =====================================================================\n * Cara Pemasangan:\n * 1. Buka Google Sheets baru (misal: \"Data PPDB MI Tsamrotul Huda\").\n * 2. Klik menu: Ekstensi → Apps Script.\n * 3. Hapus semua kode bawaan, lalu tempel (paste) seluruh script ini.\n * 4. (Opsional) Ubah FOLDER_DRIVE_NAME jika ingin nama folder lain,\n *    atau isi FOLDER_DRIVE_ID jika ingin memakai folder Drive tertentu.\n * 5. Klik tombol Simpan (Ctrl + S).\n * 6. Klik tombol Terapkan (Deploy) → Deployment baru (New deployment).\n *    (Jika sudah pernah deploy: Kelola deployment → Edit → Versi baru).\n * 7. Pilih jenis: Aplikasi Web (Web app).\n *    - Jalankan sebagai (Execute as): Saya (Me)\n *    - Yang memiliki akses (Who has access): Siapa saja (Anyone)\n * 8. Klik Terapkan → Izinkan akses (Authorize access).\n * 9. Salin URL Web App yang berakhir dengan /exec.\n * 10. Buka Admin Website Madrasah → Pengaturan Apps Script →\n *     tempel URL di \"1. Tautan Apps Script Khusus PPDB\" → Simpan PPDB → Uji.\n * =====================================================================\n */\n\nconst SHEET_NAME_PPDB = 'PPDB_Registrations';\nconst FOLDER_DRIVE_NAME = 'Berkas_PPDB_MI_Tsamrotul_Huda';\n// Opsional: jika ingin memakai folder Google Drive yang sudah ada, masukkan ID foldernya di sini.\nconst FOLDER_DRIVE_ID = '';\n\nconst PPDB_HEADERS = [\n  'Timestamp',\n  'No. Registrasi',\n  'Kode Akses',\n  'Status',\n  'Catatan Panitia',\n  'Program Kelas',\n  'Nama Lengkap Siswa',\n  'NIK Siswa',\n  'NISN',\n  'Tempat Lahir',\n  'Tanggal Lahir',\n  'Jenis Kelamin',\n  'Agama',\n  'Alamat',\n  'RT/RW',\n  'Desa/Kelurahan',\n  'Kecamatan',\n  'Kab./Kota',\n  'Provinsi',\n  'Kode Pos',\n  'Nama Ayah',\n  'NIK Ayah',\n  'Pendidikan Ayah',\n  'Pekerjaan Ayah',\n  'No. HP/WA Ayah',\n  'Nama Ibu',\n  'NIK Ibu',\n  'Pendidikan Ibu',\n  'Pekerjaan Ibu',\n  'No. HP/WA Ibu',\n  'Nama Wali',\n  'Hubungan Wali',\n  'No. HP/WA Wali',\n  'Asal Sekolah (TK/RA/PAUD)',\n  'NPSN Sekolah Asal',\n  'Alamat Sekolah Asal',\n  'Tahun Lulus',\n  'Catatan Pendidikan',\n  'Akta Kelahiran (URL)',\n  'Kartu Keluarga (URL)',\n  'KTP Ayah (URL)',\n  'KTP Ibu (URL)',\n  'Pas Foto (URL)',\n  'Ijazah/SKL TK (URL)'\n];\n\nfunction jsonOut(obj) {\n  return ContentService.createTextOutput(JSON.stringify(obj))\n    .setMimeType(ContentService.MimeType.JSON);\n}\n\nfunction asText(v) {\n  const s = (v === undefined || v === null) ? '' : String(v).trim();\n  return s ? \"'\" + s : '';\n}\n\nfunction asHyperlink(v, label) {\n  const s = (v === undefined || v === null) ? '' : String(v).trim();\n  if (!s) return '';\n  if (/^https?:\\/\\//i.test(s)) {\n    return '=HYPERLINK(\"' + s.replace(/\"/g, '\"\"') + '\",\"' + String(label || 'Buka Berkas').replace(/\"/g, '\"\"') + '\")';\n  }\n  return s;\n}\n\nfunction extractUrlFromCell(val, formula) {\n  const f = String(formula || '').trim();\n  const m = f.match(/HYPERLINK\\(\"([^\"]+)\"/i);\n  if (m && m[1]) return m[1];\n  const s = String(val || '').trim();\n  return /^https?:\\/\\//i.test(s) ? s : '';\n}\n\nfunction stripQuote(v) {\n  const s = (v === undefined || v === null) ? '' : String(v).trim();\n  return s.replace(/^'/, '');\n}\n\nfunction getSinglePpdbFolder() {\n  if (FOLDER_DRIVE_ID && FOLDER_DRIVE_ID.trim() !== '') {\n    try {\n      return DriveApp.getFolderById(FOLDER_DRIVE_ID.trim());\n    } catch (e) {\n      // Fallback ke nama folder jika ID tidak valid\n    }\n  }\n  const root = DriveApp.getRootFolder();\n  const iter = root.getFoldersByName(FOLDER_DRIVE_NAME);\n  if (iter.hasNext()) return iter.next();\n  const created = root.createFolder(FOLDER_DRIVE_NAME);\n  try {\n    created.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);\n  } catch (e) {}\n  return created;\n}\n\nfunction getOrCreatePpdbSheet() {\n  const ss = SpreadsheetApp.getActiveSpreadsheet();\n  let sh = ss.getSheetByName(SHEET_NAME_PPDB);\n  if (!sh) {\n    sh = ss.insertSheet(SHEET_NAME_PPDB);\n  }\n  if (sh.getLastRow() === 0) {\n    sh.appendRow(PPDB_HEADERS);\n    stylePpdbHeader(sh);\n  }\n  return sh;\n}\n\nfunction stylePpdbHeader(sh) {\n  const headerRange = sh.getRange(1, 1, 1, PPDB_HEADERS.length);\n  headerRange.setBackground('#174C3C')\n    .setFontColor('#FFFFFF')\n    .setFontWeight('bold')\n    .setVerticalAlignment('middle');\n  sh.setFrozenRows(1);\n}\n\nfunction buildRowFromRecord(d, timestamp) {\n  return [\n    timestamp || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss'),\n    String(d.registration_no || ''),\n    String(d.access_code || ''),\n    String(d.status || 'Menunggu Verifikasi'),\n    String(d.admin_note || ''),\n    String(d.program_class || ''),\n    String(d.student_name || ''),\n    asText(d.student_nik),\n    asText(d.student_nisn),\n    String(d.birth_place || ''),\n    String(d.birth_date || ''),\n    String(d.gender || ''),\n    String(d.religion || 'Islam'),\n    String(d.address || ''),\n    String(d.rt_rw || ''),\n    String(d.village || ''),\n    String(d.district || ''),\n    String(d.city || ''),\n    String(d.province || ''),\n    asText(d.postal_code),\n    String(d.father_name || ''),\n    asText(d.father_nik),\n    String(d.father_education || ''),\n    String(d.father_job || ''),\n    asText(d.father_phone),\n    String(d.mother_name || ''),\n    asText(d.mother_nik),\n    String(d.mother_education || ''),\n    String(d.mother_job || ''),\n    asText(d.mother_phone),\n    String(d.guardian_name || ''),\n    String(d.guardian_relation || ''),\n    asText(d.guardian_phone),\n    String(d.origin_school || ''),\n    asText(d.origin_npsn),\n    String(d.origin_address || ''),\n    asText(d.graduation_year),\n    String(d.education_notes || ''),\n    asHyperlink(d.doc_akta_url, 'Buka Akta Kelahiran'),\n    asHyperlink(d.doc_kk_url, 'Buka Kartu Keluarga'),\n    asHyperlink(d.doc_ktp_ayah_url, 'Buka KTP Ayah'),\n    asHyperlink(d.doc_ktp_ibu_url, 'Buka KTP Ibu'),\n    asHyperlink(d.doc_pas_foto_url, 'Buka Pas Foto'),\n    asHyperlink(d.doc_ijazah_tk_url, 'Buka Ijazah/SKL TK')\n  ];\n}\n\nfunction rowToRecordObj(r, idx, fRow) {\n  const ts = r[0] ? String(r[0]) : '';\n  const docs = [];\n  const forms = Array.isArray(fRow) ? fRow : [];\n  const docDefs = [\n    ['akta', 'Akta Kelahiran', r[38], forms[38]],\n    ['kk', 'Kartu Keluarga', r[39], forms[39]],\n    ['ktp_ayah', 'KTP Ayah', r[40], forms[40]],\n    ['ktp_ibu', 'KTP Ibu', r[41], forms[41]],\n    ['pas_foto', 'Pas Foto Calon Siswa', r[42], forms[42]],\n    ['ijazah_tk', 'Ijazah/SKL TK/RA', r[43], forms[43]]\n  ];\n  docDefs.forEach(function(def) {\n    const rawUrl = extractUrlFromCell(def[2], def[3]);\n    const val = rawUrl || String(def[2] || '').trim();\n    if (!val) return;\n    const isUrl = !!rawUrl;\n    docs.push({\n      doc_type: def[0],\n      label: def[1],\n      original_name: isUrl ? (def[1] + ' (Google Drive)') : val.replace(/^Lokal:\\s*/i, ''),\n      stored_name: (r[1] || 'PPDB') + '_' + def[0],\n      mime_type: '',\n      file_size: 0,\n      data_url: '',\n      drive_url: isUrl ? val : '',\n      drive_file_id: ''\n    });\n  });\n\n  return {\n    id: 'sh-' + (r[1] || idx) + '-' + idx,\n    registration_no: String(r[1] || '').trim(),\n    access_code: String(r[2] || '').trim(),\n    status: String(r[3] || 'Menunggu Verifikasi').trim(),\n    admin_note: String(r[4] || '').trim(),\n    created_at: ts,\n    updated_at: ts,\n    data: {\n      program_class: String(r[5] || 'Kelas Reguler'),\n      student_name: String(r[6] || ''),\n      student_nik: stripQuote(r[7]),\n      student_nisn: stripQuote(r[8]),\n      birth_place: String(r[9] || ''),\n      birth_date: String(r[10] || ''),\n      gender: String(r[11] || ''),\n      religion: String(r[12] || 'Islam'),\n      address: String(r[13] || ''),\n      rt_rw: String(r[14] || ''),\n      village: String(r[15] || ''),\n      district: String(r[16] || ''),\n      city: String(r[17] || ''),\n      province: String(r[18] || ''),\n      postal_code: stripQuote(r[19]),\n      father_name: String(r[20] || ''),\n      father_nik: stripQuote(r[21]),\n      father_education: String(r[22] || ''),\n      father_job: String(r[23] || ''),\n      father_phone: stripQuote(r[24]),\n      mother_name: String(r[25] || ''),\n      mother_nik: stripQuote(r[26]),\n      mother_education: String(r[27] || ''),\n      mother_job: String(r[28] || ''),\n      mother_phone: stripQuote(r[29]),\n      guardian_name: String(r[30] || ''),\n      guardian_relation: String(r[31] || ''),\n      guardian_phone: stripQuote(r[32]),\n      origin_school: String(r[33] || ''),\n      origin_npsn: stripQuote(r[34]),\n      origin_address: String(r[35] || ''),\n      graduation_year: stripQuote(r[36]),\n      education_notes: String(r[37] || '')\n    },\n    documents: docs\n  };\n}\n\nfunction doGet(e) {\n  try {\n    const action = (e && e.parameter && e.parameter.action) || 'ping';\n\n    if (action === 'ping') {\n      const folder = getSinglePpdbFolder();\n      const ss = SpreadsheetApp.getActiveSpreadsheet();\n      return jsonOut({\n        ok: true,\n        service: 'PPDB MI Tsamrotul Huda',\n        message: 'Apps Script PPDB aktif (1 folder terpusat).',\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        folder_name: folder.getName(),\n        folder_url: folder.getUrl(),\n        server_time: new Date().toISOString()\n      });\n    }\n\n    if (action === 'list_registrations') {\n      const sh = getOrCreatePpdbSheet();\n      const folder = getSinglePpdbFolder();\n      const last = sh.getLastRow();\n      if (last < 2) {\n        const ssEmpty = SpreadsheetApp.getActiveSpreadsheet(); return jsonOut({ ok: true, count: 0, records: [], rows: [], sheet_url: ssEmpty.getUrl(), sheet_name: ssEmpty.getName(), folder_url: folder.getUrl(), folder_name: folder.getName() });\n      }\n      const rng = sh.getRange(2, 1, last - 1, PPDB_HEADERS.length);\n      const vals = rng.getValues();\n      const formulas = rng.getFormulas();\n      const records = [];\n      for (let i = 0; i < vals.length; i++) {\n        if (String(vals[i][1] || '').trim() !== '' || String(vals[i][6] || '').trim() !== '') {\n          records.push(rowToRecordObj(vals[i], i, formulas[i]));\n        }\n      }\n\n      const ssList = SpreadsheetApp.getActiveSpreadsheet();\n      return jsonOut({\n        ok: true,\n        count: records.length,\n        records: records,\n        sheet_name: ssList.getName(),\n        sheet_url: ssList.getUrl(),\n        folder_name: folder.getName(),\n        folder_url: folder.getUrl()\n      });\n    }\n\n    return jsonOut({ ok: false, error: 'Action GET tidak dikenal: ' + action });\n  } catch (err) {\n    return jsonOut({ ok: false, error: err.message });\n  }\n}\n\nfunction doPost(e) {\n  try {\n    const raw = (e && e.postData && e.postData.contents) || '{}';\n    const body = JSON.parse(raw);\n    const action = body.action || '';\n\n    // 1. Upload SEMUA berkas (KK, Akta, KTP, Pas Foto, Ijazah) LANGSUNG KE DALAM SATU FOLDER\n    if (action === 'upload_file') {\n      const regNo = String(body.registration_no || 'UMUM').replace(/[^a-zA-Z0-9_-]/g, '_');\n      const docType = String(body.doc_type || 'dokumen').replace(/[^a-zA-Z0-9_-]/g, '_');\n      const studentTag = String(body.student_name || '').trim().replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30);\n      const origName = String(body.file_name || (docType + '.jpg'));\n      const mimeType = String(body.mime_type || 'application/octet-stream');\n      const base64Data = String(body.base64_data || '');\n\n      if (!base64Data) {\n        return jsonOut({ ok: false, error: 'Data file base64 kosong.' });\n      }\n\n      // SATU folder terpusat tanpa subfolder per siswa\n      const singleFolder = getSinglePpdbFolder();\n\n      const bytes = Utilities.base64Decode(base64Data);\n      const storedName = regNo + (studentTag ? '_' + studentTag : '') + '_' + docType + '_' + origName;\n      const blob = Utilities.newBlob(bytes, mimeType, storedName);\n      const file = singleFolder.createFile(blob);\n\n      try {\n        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);\n      } catch (shareErr) {}\n\n      return jsonOut({\n        ok: true,\n        drive_file_id: file.getId(),\n        storage_url: file.getUrl(),\n        folder_url: singleFolder.getUrl(),\n        folder_name: singleFolder.getName(),\n        file_name: storedName\n      });\n    }\n\n    // 2. Simpan / perbarui 1 baris data pendaftar PPDB baru\n    if (action === 'log_registration') {\n      const d = body.data || {};\n      const sh = getOrCreatePpdbSheet();\n      const timestamp = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');\n      const row = buildRowFromRecord(d, timestamp);\n      sh.appendRow(row);\n      return jsonOut({\n        ok: true,\n        message: 'Data pendaftar PPDB berhasil disimpan ke Google Sheets.',\n        registration_no: String(d.registration_no || '')\n      });\n    }\n\n    // 3. Sinkronisasi / Tarik SEMUA data pendaftar dari Web → Google Sheet (termasuk semua link dokumen)\n    if (action === 'sync_all_registrations') {\n      const list = Array.isArray(body.records) ? body.records : [];\n      const sh = getOrCreatePpdbSheet();\n      const folder = getSinglePpdbFolder();\n\n      sh.clearContents();\n      sh.appendRow(PPDB_HEADERS);\n      stylePpdbHeader(sh);\n\n      const nowStr = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');\n      const rows = list.map(function(item) {\n        const d = item.data || item;\n        const merged = {};\n        for (const k in d) merged[k] = d[k];\n        merged.registration_no = item.registration_no || d.registration_no || '';\n        merged.access_code = item.access_code || d.access_code || '';\n        merged.status = item.status || d.status || 'Menunggu Verifikasi';\n        merged.admin_note = item.admin_note || d.admin_note || '';\n        if (Array.isArray(item.documents)) {\n          item.documents.forEach(function(doc) {\n            if (doc && doc.doc_type) {\n              merged['doc_' + doc.doc_type + '_url'] = doc.drive_url || (doc.original_name ? 'Lokal: ' + doc.original_name : '');\n            }\n          });\n        }\n        return buildRowFromRecord(merged, item.created_at || nowStr);\n      });\n\n      if (rows.length > 0) {\n        sh.getRange(2, 1, rows.length, PPDB_HEADERS.length).setValues(rows);\n      }\n\n      const ssSync = SpreadsheetApp.getActiveSpreadsheet();\n      return jsonOut({\n        ok: true,\n        saved_count: rows.length,\n        sheet_name: ssSync.getName(),\n        sheet_url: ssSync.getUrl(),\n        folder_name: folder.getName(),\n        folder_url: folder.getUrl(),\n        message: 'Berhasil menyimpan ' + rows.length + ' data pendaftar PPDB ke Google Sheet.'\n      });\n    }\n\n    // 4. Perbarui status pendaftar berdasarkan No. Registrasi\n    if (action === 'update_status') {\n      const regNo = String(body.registration_no || '').trim();\n      const newStatus = String(body.status || '').trim();\n      const note = body.admin_note !== undefined ? String(body.admin_note) : null;\n      if (!regNo || !newStatus) {\n        return jsonOut({ ok: false, error: 'registration_no dan status wajib diisi.' });\n      }\n      const sh = getOrCreatePpdbSheet();\n      const last = sh.getLastRow();\n      if (last >= 2) {\n        const regVals = sh.getRange(2, 2, last - 1, 1).getValues();\n        for (let i = 0; i < regVals.length; i++) {\n          if (String(regVals[i][0]).trim() === regNo) {\n            sh.getRange(i + 2, 4).setValue(newStatus);\n            if (note !== null) sh.getRange(i + 2, 5).setValue(note);\n            return jsonOut({ ok: true, updated: true, registration_no: regNo, status: newStatus });\n          }\n        }\n      }\n      return jsonOut({ ok: false, error: 'No. Registrasi tidak ditemukan: ' + regNo });\n    }\n\n    return jsonOut({ ok: false, error: 'Action POST tidak dikenal: ' + action });\n  } catch (err) {\n    return jsonOut({ ok: false, error: err.message });\n  }\n}\n";
+}
+
+function downloadPpdbAppsScript() {
+  const blob = new Blob([getPpdbAppsScriptCode()], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'Script_PPDB.gs';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+  showToast('File Script_PPDB.gs berhasil diunduh.');
+}
+
+function copyPpdbAppsScript() {
+  copyTextSafe(getPpdbAppsScriptCode(), 'Kode Apps Script PPDB berhasil disalin!');
+}
 
 function togglePpdbAutoUpload(checked) {
   const db = loadDB();
@@ -6252,6 +6688,10 @@ async function pushPpdbToSheet() {
       db.settings.ppdb_drive_folder_url = res.folder_url;
       STATE.settings.ppdb_drive_folder_url = res.folder_url;
     }
+    if (res.sheet_url) {
+      db.settings.ppdb_sheet_url = res.sheet_url;
+      STATE.settings.ppdb_sheet_url = res.sheet_url;
+    }
     saveDB(db);
     STATE.settings.last_ppdb_sync = nowStr;
     STATE.registrations = db.registrations;
@@ -6282,11 +6722,11 @@ async function pullPpdbFromSheet() {
       throw new Error((json && json.error) || 'Gagal membaca data dari Google Sheet.');
     }
     const incoming = Array.isArray(json.records) ? json.records : [];
-    if (json.folder_url) {
+    if (json.folder_url || json.sheet_url) {
       db.settings = db.settings || {};
-      db.settings.ppdb_drive_folder_url = json.folder_url;
+      if (json.folder_url) { db.settings.ppdb_drive_folder_url = json.folder_url; STATE.settings.ppdb_drive_folder_url = json.folder_url; }
+      if (json.sheet_url) { db.settings.ppdb_sheet_url = json.sheet_url; STATE.settings.ppdb_sheet_url = json.sheet_url; }
       saveDB(db);
-      STATE.settings.ppdb_drive_folder_url = json.folder_url;
     }
     if (!incoming.length) {
       setPpdbSyncStatus('Tidak ada data pendaftar di tab PPDB_Registrations.', true);
@@ -6315,6 +6755,234 @@ async function pullPpdbFromSheet() {
     const errMsg = 'Gagal memulihkan PPDB dari Sheet: ' + (err.message || err);
     showToast(errMsg, 'error');
     setPpdbSyncStatus(errMsg, true);
+  }
+}
+
+
+function getSiswaAppsScriptCode() { return "/**\n * =====================================================================\n * GOOGLE APPS SCRIPT — SINKRONISASI DAFTAR SISWA & ABSENSI MASUK\n * MI Tsamrotul Huda (Web ⇄ Google Sheet + 1 Folder Google Drive)\n * =====================================================================\n * Cara Pemasangan:\n * 1. Buka Google Sheets baru (misal: \"Data Siswa & Absensi MI Tsamrotul Huda\").\n * 2. Klik menu: Ekstensi → Apps Script.\n * 3. Hapus kode bawaan, tempel seluruh script ini, lalu Simpan (Ctrl+S).\n * 4. Klik Terapkan (Deploy) → Deployment baru → Aplikasi Web.\n *    - Jalankan sebagai (Execute as): Saya (Me)\n *    - Yang memiliki akses (Who has access): Siapa saja (Anyone)\n * 5. Salin URL berakhiran /exec.\n * 6. Tempel di Admin/Super Admin → Pengaturan Apps Script →\n *    \"4. Tautan Apps Script Khusus Siswa & Absensi\" → Simpan → Uji.\n *\n * Tips Upload Siswa lewat Google Sheet:\n * - Isi baris baru langsung di tab \"Daftar_Siswa\" (minimal: NISN, Kode Barcode, Nama Siswa, Kelas).\n * - Lalu di website klik \"Pulihkan Sheet → Web\" atau \"Tarik dari Sheet\".\n * =====================================================================\n */\n\nconst SHEET_SISWA = 'Daftar_Siswa';\nconst SHEET_ABSENSI = 'Absensi_Masuk';\nconst FOLDER_DRIVE_NAME = 'Berkas_Siswa_MI_Tsamrotul_Huda';\nconst FOLDER_DRIVE_ID = '';\n\nconst SISWA_HEADERS = [\n  'ID', 'NISN', 'Kode Barcode', 'Nama Lengkap Siswa', 'Kelas',\n  'Jenis Kelamin', 'Nama Orang Tua / Wali', 'No. WA Wali', 'Alamat', 'Foto (URL)'\n];\n\nconst ABSENSI_HEADERS = [\n  'ID Absensi', 'Tanggal', 'Jam Masuk', 'Status', 'Metode',\n  'ID Siswa', 'Kode Barcode', 'Nama Siswa', 'Kelas'\n];\n\nfunction jsonOut(obj) {\n  return ContentService.createTextOutput(JSON.stringify(obj))\n    .setMimeType(ContentService.MimeType.JSON);\n}\n\nfunction asText(v) {\n  const s = (v === undefined || v === null) ? '' : String(v).trim();\n  return s ? \"'\" + s : '';\n}\n\nfunction stripQuote(v) {\n  const s = (v === undefined || v === null) ? '' : String(v).trim();\n  return s.replace(/^'/, '');\n}\n\nfunction extractUrl(val, formula) {\n  const f = String(formula || '').trim();\n  const m = f.match(/HYPERLINK\\(\"([^\"]+)\"/i);\n  if (m && m[1]) return m[1];\n  const s = String(val || '').trim();\n  return /^https?:\\/\\//i.test(s) ? s : '';\n}\n\nfunction getSingleSiswaFolder() {\n  if (FOLDER_DRIVE_ID && FOLDER_DRIVE_ID.trim()) {\n    try { return DriveApp.getFolderById(FOLDER_DRIVE_ID.trim()); } catch (e) {}\n  }\n  const root = DriveApp.getRootFolder();\n  const it = root.getFoldersByName(FOLDER_DRIVE_NAME);\n  if (it.hasNext()) return it.next();\n  const created = root.createFolder(FOLDER_DRIVE_NAME);\n  try { created.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}\n  return created;\n}\n\nfunction getOrCreateSheet(name, headers, bg) {\n  const ss = SpreadsheetApp.getActiveSpreadsheet();\n  let sh = ss.getSheetByName(name);\n  if (!sh) sh = ss.insertSheet(name);\n  if (sh.getLastRow() === 0) {\n    sh.appendRow(headers);\n    sh.getRange(1, 1, 1, headers.length)\n      .setBackground(bg || '#0F766E')\n      .setFontColor('#FFFFFF')\n      .setFontWeight('bold')\n      .setVerticalAlignment('middle');\n    sh.setFrozenRows(1);\n  }\n  return sh;\n}\n\nfunction readAllSiswa() {\n  const sh = getOrCreateSheet(SHEET_SISWA, SISWA_HEADERS, '#0F766E');\n  const last = sh.getLastRow();\n  if (last < 2) return [];\n  const vals = sh.getRange(2, 1, last - 1, SISWA_HEADERS.length).getValues();\n  const forms = sh.getRange(2, 1, last - 1, SISWA_HEADERS.length).getFormulas();\n  return vals\n    .filter(function(r) { return String(r[3] || '').trim() !== '' || String(r[1] || '').trim() !== ''; })\n    .map(function(r, i) {\n      const fotoUrl = extractUrl(r[9], forms[i][9]);\n      const nisn = stripQuote(r[1]);\n      const barcode = stripQuote(r[2]) || nisn || ('MTH' + String(i + 1).padStart(4, '0'));\n      return {\n        id: String(r[0] || ('sw-sh-' + (i + 1) + '-' + Date.now())).trim(),\n        nisn: nisn,\n        kode_barcode: barcode,\n        nama: String(r[3] || '').trim(),\n        kelas: String(r[4] || '').trim(),\n        jk: String(r[5] || 'Laki-laki').trim(),\n        ortu: String(r[6] || '').trim(),\n        wa_ortu: stripQuote(r[7]),\n        alamat: String(r[8] || '').trim(),\n        foto: fotoUrl,\n        foto_url: fotoUrl\n      };\n    });\n}\n\nfunction readAllAbsensi() {\n  const sh = getOrCreateSheet(SHEET_ABSENSI, ABSENSI_HEADERS, '#174C3C');\n  const last = sh.getLastRow();\n  if (last < 2) return [];\n  const vals = sh.getRange(2, 1, last - 1, ABSENSI_HEADERS.length).getValues();\n  return vals\n    .filter(function(r) { return String(r[1] || '').trim() !== '' && String(r[5] || r[7] || '').trim() !== ''; })\n    .map(function(r, i) {\n      return {\n        id: String(r[0] || ('abs-sh-' + i)).trim(),\n        tanggal: String(r[1] || '').trim(),\n        jam_masuk: String(r[2] || '').trim(),\n        status: String(r[3] || 'Hadir').trim(),\n        metode: String(r[4] || 'Sheet').trim(),\n        siswa_id: String(r[5] || '').trim(),\n        kode_barcode: stripQuote(r[6]),\n        nama: String(r[7] || '').trim(),\n        kelas: String(r[8] || '').trim()\n      };\n    });\n}\n\nfunction doGet(e) {\n  try {\n    const action = (e && e.parameter && e.parameter.action) || 'ping';\n    const ss = SpreadsheetApp.getActiveSpreadsheet();\n    const folder = getSingleSiswaFolder();\n\n    if (action === 'ping') {\n      return jsonOut({\n        ok: true,\n        service: 'Daftar Siswa & Absensi MI Tsamrotul Huda',\n        message: 'Apps Script Siswa & Absensi aktif.',\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        folder_name: folder.getName(),\n        folder_url: folder.getUrl(),\n        server_time: new Date().toISOString()\n      });\n    }\n\n    if (action === 'list_all') {\n      const siswa = readAllSiswa();\n      const absensi = readAllAbsensi();\n      return jsonOut({\n        ok: true,\n        count_siswa: siswa.length,\n        count_absensi: absensi.length,\n        siswa: siswa,\n        absensi: absensi,\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        folder_name: folder.getName(),\n        folder_url: folder.getUrl()\n      });\n    }\n\n    return jsonOut({ ok: false, error: 'Action GET tidak dikenal: ' + action });\n  } catch (err) {\n    return jsonOut({ ok: false, error: err.message });\n  }\n}\n\nfunction doPost(e) {\n  try {\n    const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');\n    const action = body.action || '';\n    const ss = SpreadsheetApp.getActiveSpreadsheet();\n    const folder = getSingleSiswaFolder();\n\n    if (action === 'upload_file') {\n      const studentTag = String(body.student_name || body.nisn || 'siswa').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 30);\n      const origName = String(body.file_name || 'foto.jpg');\n      const mimeType = String(body.mime_type || 'image/jpeg');\n      const base64Data = String(body.base64_data || '');\n      if (!base64Data) return jsonOut({ ok: false, error: 'Base64 kosong.' });\n      const blob = Utilities.newBlob(Utilities.base64Decode(base64Data), mimeType, studentTag + '_' + origName);\n      const file = folder.createFile(blob);\n      try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (err) {}\n      return jsonOut({\n        ok: true,\n        drive_file_id: file.getId(),\n        storage_url: file.getUrl(),\n        sheet_url: ss.getUrl(),\n        folder_url: folder.getUrl()\n      });\n    }\n\n    if (action === 'sync_all_siswa') {\n      const siswaList = Array.isArray(body.siswa) ? body.siswa : [];\n      const absList = Array.isArray(body.absensi) ? body.absensi : [];\n\n      const sh = getOrCreateSheet(SHEET_SISWA, SISWA_HEADERS, '#0F766E');\n      sh.clearContents();\n      sh.appendRow(SISWA_HEADERS);\n      sh.getRange(1, 1, 1, SISWA_HEADERS.length).setBackground('#0F766E').setFontColor('#FFFFFF').setFontWeight('bold');\n      if (siswaList.length > 0) {\n        const rows = siswaList.map(function(s) {\n          const fotoUrl = String(s.foto_url || (String(s.foto || '').indexOf('http') === 0 ? s.foto : '') || '').trim();\n          const fotoCell = fotoUrl ? '=HYPERLINK(\"' + fotoUrl.replace(/\"/g, '\"\"') + '\",\"Lihat Foto\")' : '';\n          return [\n            String(s.id || ''),\n            asText(s.nisn),\n            asText(s.kode_barcode || s.nisn),\n            String(s.nama || ''),\n            String(s.kelas || ''),\n            String(s.jk || ''),\n            String(s.ortu || ''),\n            asText(s.wa_ortu),\n            String(s.alamat || ''),\n            fotoCell\n          ];\n        });\n        sh.getRange(2, 1, rows.length, SISWA_HEADERS.length).setValues(rows);\n      }\n\n      const shAbs = getOrCreateSheet(SHEET_ABSENSI, ABSENSI_HEADERS, '#174C3C');\n      shAbs.clearContents();\n      shAbs.appendRow(ABSENSI_HEADERS);\n      shAbs.getRange(1, 1, 1, ABSENSI_HEADERS.length).setBackground('#174C3C').setFontColor('#FFFFFF').setFontWeight('bold');\n      if (absList.length > 0) {\n        const aRows = absList.map(function(a) {\n          return [\n            String(a.id || ''),\n            asText(a.tanggal),\n            asText(a.jam_masuk),\n            String(a.status || 'Hadir'),\n            String(a.metode || 'Scan Barcode'),\n            String(a.siswa_id || ''),\n            asText(a.kode_barcode),\n            String(a.nama || ''),\n            String(a.kelas || '')\n          ];\n        });\n        shAbs.getRange(2, 1, aRows.length, ABSENSI_HEADERS.length).setValues(aRows);\n      }\n\n      return jsonOut({\n        ok: true,\n        saved_siswa: siswaList.length,\n        saved_absensi: absList.length,\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        folder_name: folder.getName(),\n        folder_url: folder.getUrl(),\n        message: 'Berhasil menyimpan ' + siswaList.length + ' siswa & ' + absList.length + ' absensi ke Google Sheet.'\n      });\n    }\n\n    return jsonOut({ ok: false, error: 'Action POST tidak dikenal: ' + action });\n  } catch (err) {\n    return jsonOut({ ok: false, error: err.message });\n  }\n}\n"; }
+function downloadSiswaAppsScript() {
+  const blob = new Blob([getSiswaAppsScriptCode()], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'Script_Siswa_Absensi.gs';
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+  showToast('File Script_Siswa_Absensi.gs berhasil diunduh.');
+}
+function copySiswaAppsScript() { copyTextSafe(getSiswaAppsScriptCode(), 'Kode Apps Script Siswa & Absensi berhasil disalin!'); }
+
+function getAlumniAppsScriptCode() { return "/**\n * =====================================================================\n * GOOGLE APPS SCRIPT — SINKRONISASI PENUH DATA ALUMNI\n * MI Tsamrotul Huda (Web ⇄ Google Sheet + 1 Folder Google Drive)\n * =====================================================================\n * Cara Pemasangan:\n * 1. Buka Google Sheets baru (misal: \"Data Alumni MI Tsamrotul Huda\").\n * 2. Klik menu: Ekstensi → Apps Script.\n * 3. Hapus kode bawaan, tempel seluruh script ini, lalu Simpan (Ctrl+S).\n * 4. Klik Terapkan (Deploy) → Deployment baru → Aplikasi Web.\n *    - Jalankan sebagai (Execute as): Saya (Me)\n *    - Yang memiliki akses (Who has access): Siapa saja (Anyone)\n * 5. Salin URL berakhiran /exec.\n * 6. Tempel di Admin/Super Admin → Pengaturan Apps Script →\n *    \"5. Tautan Apps Script Khusus Alumni\" → Simpan → Uji.\n * =====================================================================\n */\n\nconst SHEET_ALUMNI = 'Data_Alumni';\nconst FOLDER_DRIVE_NAME = 'Berkas_Alumni_MI_Tsamrotul_Huda';\nconst FOLDER_DRIVE_ID = '';\n\nconst ALUMNI_HEADERS = [\n  'ID', 'Nama Lengkap Alumni', 'Tempat & Tanggal Lahir', 'Nama Orang Tua',\n  'Tahun Lulus', 'Rencana Melanjutkan Ke', 'No. HP / WA (Privat)', 'Cita-Cita (Privat)',\n  'Pesan (Privat)', 'Kesan (Privat)', 'Foto Alumni (URL)'\n];\n\nfunction jsonOut(obj) {\n  return ContentService.createTextOutput(JSON.stringify(obj))\n    .setMimeType(ContentService.MimeType.JSON);\n}\n\nfunction asText(v) {\n  const s = (v === undefined || v === null) ? '' : String(v).trim();\n  return s ? \"'\" + s : '';\n}\n\nfunction stripQuote(v) {\n  const s = (v === undefined || v === null) ? '' : String(v).trim();\n  return s.replace(/^'/, '');\n}\n\nfunction extractUrl(val, formula) {\n  const f = String(formula || '').trim();\n  const m = f.match(/HYPERLINK\\(\"([^\"]+)\"/i);\n  if (m && m[1]) return m[1];\n  const s = String(val || '').trim();\n  return /^https?:\\/\\//i.test(s) ? s : '';\n}\n\nfunction getSingleAlumniFolder() {\n  if (FOLDER_DRIVE_ID && FOLDER_DRIVE_ID.trim()) {\n    try { return DriveApp.getFolderById(FOLDER_DRIVE_ID.trim()); } catch (e) {}\n  }\n  const root = DriveApp.getRootFolder();\n  const it = root.getFoldersByName(FOLDER_DRIVE_NAME);\n  if (it.hasNext()) return it.next();\n  const created = root.createFolder(FOLDER_DRIVE_NAME);\n  try { created.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}\n  return created;\n}\n\nfunction getOrCreateAlumniSheet() {\n  const ss = SpreadsheetApp.getActiveSpreadsheet();\n  let sh = ss.getSheetByName(SHEET_ALUMNI);\n  if (!sh) sh = ss.insertSheet(SHEET_ALUMNI);\n  if (sh.getLastRow() === 0) {\n    sh.appendRow(ALUMNI_HEADERS);\n    sh.getRange(1, 1, 1, ALUMNI_HEADERS.length)\n      .setBackground('#0284C7')\n      .setFontColor('#FFFFFF')\n      .setFontWeight('bold')\n      .setVerticalAlignment('middle');\n    sh.setFrozenRows(1);\n  }\n  return sh;\n}\n\nfunction readAllAlumni() {\n  const sh = getOrCreateAlumniSheet();\n  const last = sh.getLastRow();\n  if (last < 2) return [];\n  const vals = sh.getRange(2, 1, last - 1, ALUMNI_HEADERS.length).getValues();\n  const forms = sh.getRange(2, 1, last - 1, ALUMNI_HEADERS.length).getFormulas();\n  return vals\n    .filter(function(r) { return String(r[1] || '').trim() !== ''; })\n    .map(function(r, i) {\n      const fotoUrl = extractUrl(r[10], forms[i][10]);\n      return {\n        id: String(r[0] || ('alm-sh-' + (i + 1) + '-' + Date.now())).trim(),\n        nama: String(r[1] || '').trim(),\n        ttl: String(r[2] || '').trim(),\n        nama_ortu: String(r[3] || '').trim(),\n        tahun_lulus: stripQuote(r[4]),\n        melanjutkan: String(r[5] || '').trim(),\n        no_hp: stripQuote(r[6]),\n        cita_cita: String(r[7] || '').trim(),\n        pesan: String(r[8] || '').trim(),\n        kesan: String(r[9] || '').trim(),\n        foto: fotoUrl,\n        foto_url: fotoUrl\n      };\n    });\n}\n\nfunction doGet(e) {\n  try {\n    const action = (e && e.parameter && e.parameter.action) || 'ping';\n    const ss = SpreadsheetApp.getActiveSpreadsheet();\n    const folder = getSingleAlumniFolder();\n\n    if (action === 'ping') {\n      return jsonOut({\n        ok: true,\n        service: 'Data Alumni MI Tsamrotul Huda',\n        message: 'Apps Script Alumni aktif (1 folder terpusat).',\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        folder_name: folder.getName(),\n        folder_url: folder.getUrl(),\n        server_time: new Date().toISOString()\n      });\n    }\n\n    if (action === 'list_all') {\n      const records = readAllAlumni();\n      return jsonOut({\n        ok: true,\n        count: records.length,\n        records: records,\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        folder_name: folder.getName(),\n        folder_url: folder.getUrl()\n      });\n    }\n\n    return jsonOut({ ok: false, error: 'Action GET tidak dikenal: ' + action });\n  } catch (err) {\n    return jsonOut({ ok: false, error: err.message });\n  }\n}\n\nfunction doPost(e) {\n  try {\n    const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');\n    const action = body.action || '';\n    const ss = SpreadsheetApp.getActiveSpreadsheet();\n    const folder = getSingleAlumniFolder();\n\n    if (action === 'upload_file') {\n      const tag = String(body.student_name || 'alumni').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 30);\n      const origName = String(body.file_name || 'foto.jpg');\n      const mimeType = String(body.mime_type || 'image/jpeg');\n      const base64Data = String(body.base64_data || '');\n      if (!base64Data) return jsonOut({ ok: false, error: 'Base64 kosong.' });\n      const blob = Utilities.newBlob(Utilities.base64Decode(base64Data), mimeType, tag + '_' + origName);\n      const file = folder.createFile(blob);\n      try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (err) {}\n      return jsonOut({\n        ok: true,\n        drive_file_id: file.getId(),\n        storage_url: file.getUrl(),\n        sheet_url: ss.getUrl(),\n        folder_url: folder.getUrl()\n      });\n    }\n\n    if (action === 'sync_all_alumni') {\n      const list = Array.isArray(body.records) ? body.records : [];\n      const sh = getOrCreateAlumniSheet();\n      sh.clearContents();\n      sh.appendRow(ALUMNI_HEADERS);\n      sh.getRange(1, 1, 1, ALUMNI_HEADERS.length).setBackground('#0284C7').setFontColor('#FFFFFF').setFontWeight('bold');\n      if (list.length > 0) {\n        const rows = list.map(function(a) {\n          const fotoUrl = String(a.foto_url || (String(a.foto || '').indexOf('http') === 0 ? a.foto : '') || '').trim();\n          const fotoCell = fotoUrl ? '=HYPERLINK(\"' + fotoUrl.replace(/\"/g, '\"\"') + '\",\"Lihat Foto\")' : '';\n          return [\n            String(a.id || ''),\n            String(a.nama || ''),\n            String(a.ttl || ''),\n            String(a.nama_ortu || ''),\n            asText(a.tahun_lulus),\n            String(a.melanjutkan || ''),\n            asText(a.no_hp),\n            String(a.cita_cita || ''),\n            String(a.pesan || ''),\n            String(a.kesan || ''),\n            fotoCell\n          ];\n        });\n        sh.getRange(2, 1, rows.length, ALUMNI_HEADERS.length).setValues(rows);\n      }\n      return jsonOut({\n        ok: true,\n        saved_count: list.length,\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        folder_name: folder.getName(),\n        folder_url: folder.getUrl(),\n        message: 'Berhasil menyimpan ' + list.length + ' data alumni ke Google Sheet.'\n      });\n    }\n\n    return jsonOut({ ok: false, error: 'Action POST tidak dikenal: ' + action });\n  } catch (err) {\n    return jsonOut({ ok: false, error: err.message });\n  }\n}\n"; }
+function downloadAlumniAppsScript() {
+  const blob = new Blob([getAlumniAppsScriptCode()], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'Script_Alumni.gs';
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+  showToast('File Script_Alumni.gs berhasil diunduh.');
+}
+function copyAlumniAppsScript() { copyTextSafe(getAlumniAppsScriptCode(), 'Kode Apps Script Alumni berhasil disalin!'); }
+
+function setSyncStatusById(id, text, isErr = false) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (!text) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  el.className = 'text-[11px] font-semibold ' + (isErr ? 'text-rose-600' : 'text-teal-700');
+  el.textContent = text;
+}
+
+async function pushSiswaToSheet() {
+  const db = loadDB();
+  const url = String(db.settings?.siswa_gas_url || '').trim();
+  if (!url) { showToast('Masukkan & simpan Tautan Apps Script Khusus Siswa terlebih dahulu di Super Admin.', 'error'); return; }
+  try {
+    const siswaList = loadSiswa();
+    const absList = loadSiswaAbsensi();
+    setSyncStatusById('siswa-sync-status', `Mengirim ${siswaList.length} siswa & ${absList.length} absensi ke Google Sheet...`);
+    const res = await forwardToGAS(url, { action: 'sync_all_siswa', siswa: siswaList, absensi: absList });
+    if (!res || res.ok === false) throw new Error((res && res.error) || 'Respons tidak valid.');
+    db.settings = db.settings || {};
+    db.settings.last_siswa_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+    if (res.sheet_url) db.settings.siswa_sheet_url = res.sheet_url;
+    if (res.folder_url) db.settings.siswa_drive_folder_url = res.folder_url;
+    saveDB(db);
+    STATE.settings.last_siswa_sync = db.settings.last_siswa_sync;
+    if (res.sheet_url) STATE.settings.siswa_sheet_url = res.sheet_url;
+    if (res.folder_url) STATE.settings.siswa_drive_folder_url = res.folder_url;
+    const msg = `Berhasil mengirim ${res.saved_siswa ?? siswaList.length} siswa & ${res.saved_absensi ?? absList.length} absensi ke Google Sheet.`;
+    showToast(msg); setSyncStatusById('siswa-sync-status', msg, false); render();
+  } catch (err) {
+    const m = 'Gagal kirim Siswa ke Sheet: ' + (err.message || err);
+    showToast(m, 'error'); setSyncStatusById('siswa-sync-status', m, true);
+  }
+}
+
+async function pullSiswaFromSheet() {
+  const db = loadDB();
+  const url = String(db.settings?.siswa_gas_url || '').trim();
+  if (!url) { showToast('Masukkan & simpan Tautan Apps Script Khusus Siswa terlebih dahulu di Super Admin.', 'error'); return; }
+  try {
+    setSyncStatusById('siswa-sync-status', 'Mengambil data siswa & absensi dari Google Sheet...');
+    const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=list_all');
+    const json = await res.json();
+    if (!json || json.ok === false) throw new Error((json && json.error) || 'Gagal membaca data.');
+    if (json.sheet_url || json.folder_url) {
+      db.settings = db.settings || {};
+      if (json.sheet_url) { db.settings.siswa_sheet_url = json.sheet_url; STATE.settings.siswa_sheet_url = json.sheet_url; }
+      if (json.folder_url) { db.settings.siswa_drive_folder_url = json.folder_url; STATE.settings.siswa_drive_folder_url = json.folder_url; }
+      saveDB(db);
+    }
+    const incomingSiswa = Array.isArray(json.siswa) ? json.siswa : [];
+    const incomingAbs = Array.isArray(json.absensi) ? json.absensi : [];
+    showConfirmModal(
+      `Pulihkan ${incomingSiswa.length} Siswa dari Google Sheet?`,
+      `Ditemukan ${incomingSiswa.length} siswa dan ${incomingAbs.length} catatan absensi di Google Sheet. Data di website akan diperbarui mengikuti Google Sheet. Lanjutkan?`,
+      () => {
+        saveSiswa(incomingSiswa);
+        if (incomingAbs.length) saveSiswaAbsensi(incomingAbs);
+        const fdb = loadDB();
+        fdb.settings = fdb.settings || {};
+        fdb.settings.last_siswa_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+        saveDB(fdb);
+        STATE.settings.last_siswa_sync = fdb.settings.last_siswa_sync;
+        showToast(`${incomingSiswa.length} siswa berhasil dipulihkan dari Google Sheet.`);
+        render();
+      },
+      'Ya, Pulihkan'
+    );
+  } catch (err) {
+    const m = 'Gagal menarik Siswa dari Sheet: ' + (err.message || err);
+    showToast(m, 'error'); setSyncStatusById('siswa-sync-status', m, true);
+  }
+}
+
+async function pushAlumniToSheet() {
+  const db = loadDB();
+  const url = String(db.settings?.alumni_gas_url || '').trim();
+  if (!url) { showToast('Masukkan & simpan Tautan Apps Script Khusus Alumni terlebih dahulu.', 'error'); return; }
+  try {
+    const list = loadAlumni();
+    setSyncStatusById('alumni-sync-status', `Mengirim ${list.length} data alumni ke Google Sheet...`);
+    const res = await forwardToGAS(url, { action: 'sync_all_alumni', records: list });
+    if (!res || res.ok === false) throw new Error((res && res.error) || 'Respons tidak valid.');
+    db.settings = db.settings || {};
+    db.settings.last_alumni_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+    if (res.sheet_url) db.settings.alumni_sheet_url = res.sheet_url;
+    if (res.folder_url) db.settings.alumni_drive_folder_url = res.folder_url;
+    saveDB(db);
+    STATE.settings.last_alumni_sync = db.settings.last_alumni_sync;
+    if (res.sheet_url) STATE.settings.alumni_sheet_url = res.sheet_url;
+    if (res.folder_url) STATE.settings.alumni_drive_folder_url = res.folder_url;
+    const msg = `Berhasil mengirim ${res.saved_count ?? list.length} data alumni ke Google Sheet.`;
+    showToast(msg); setSyncStatusById('alumni-sync-status', msg, false); render();
+  } catch (err) {
+    const m = 'Gagal kirim Alumni ke Sheet: ' + (err.message || err);
+    showToast(m, 'error'); setSyncStatusById('alumni-sync-status', m, true);
+  }
+}
+
+async function pullAlumniFromSheet2() {
+  const db = loadDB();
+  const url = String(db.settings?.alumni_gas_url || '').trim();
+  if (!url) { showToast('Masukkan & simpan Tautan Apps Script Khusus Alumni terlebih dahulu.', 'error'); return; }
+  try {
+    setSyncStatusById('alumni-sync-status', 'Mengambil data alumni dari Google Sheet...');
+    const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=list_all');
+    const json = await res.json();
+    if (!json || json.ok === false) throw new Error((json && json.error) || 'Gagal membaca data.');
+    if (json.sheet_url || json.folder_url) {
+      db.settings = db.settings || {};
+      if (json.sheet_url) { db.settings.alumni_sheet_url = json.sheet_url; STATE.settings.alumni_sheet_url = json.sheet_url; }
+      if (json.folder_url) { db.settings.alumni_drive_folder_url = json.folder_url; STATE.settings.alumni_drive_folder_url = json.folder_url; }
+      saveDB(db);
+    }
+    const incoming = Array.isArray(json.records) ? json.records : [];
+    showConfirmModal(
+      `Pulihkan ${incoming.length} Data Alumni dari Google Sheet?`,
+      `Ditemukan ${incoming.length} data alumni di Google Sheet. Data alumni di web akan diperbarui mengikuti Google Sheet. Lanjutkan?`,
+      () => {
+        saveAlumni(incoming);
+        const fdb = loadDB();
+        fdb.settings = fdb.settings || {};
+        fdb.settings.last_alumni_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+        saveDB(fdb);
+        STATE.settings.last_alumni_sync = fdb.settings.last_alumni_sync;
+        showToast(`${incoming.length} data alumni berhasil dipulihkan dari Google Sheet.`);
+        render();
+      },
+      'Ya, Pulihkan'
+    );
+  } catch (err) {
+    const m = 'Gagal menarik Alumni dari Sheet: ' + (err.message || err);
+    showToast(m, 'error'); setSyncStatusById('alumni-sync-status', m, true);
+  }
+}
+
+
+function getKegiatanAppsScriptCode() { return "/**\n * =====================================================================\n * GOOGLE APPS SCRIPT — SINKRONISASI PENDAFTARAN KEGIATAN\n * MI Tsamrotul Huda (Web ⇄ Google Sheet)\n * =====================================================================\n * Cara Pemasangan:\n * 1. Buka Google Sheets baru (misal: \"Pendaftaran Kegiatan MI Tsamrotul Huda\").\n * 2. Klik menu: Ekstensi → Apps Script.\n * 3. Hapus kode bawaan, tempel seluruh script ini, lalu Simpan (Ctrl+S).\n * 4. Klik Terapkan (Deploy) → Deployment baru → Aplikasi Web.\n *    - Jalankan sebagai (Execute as): Saya (Me)\n *    - Yang memiliki akses (Who has access): Siapa saja (Anyone)\n * 5. Salin URL berakhiran /exec.\n * 6. Tempel di Super Admin → Pengaturan Apps Script →\n *    \"6. Tautan Apps Script Khusus Pendaftaran Kegiatan\" → Simpan → Uji.\n * =====================================================================\n */\n\nconst SHEET_KEGIATAN = 'Pendaftaran_Kegiatan';\nconst SHEET_PENGATURAN = 'Pengaturan_Kegiatan';\n\nconst KEGIATAN_HEADERS = [\n  'ID', 'No. Pendaftaran', 'Tanggal Daftar', 'Nama Anak',\n  'Kelas / Jenjang', 'Status', 'Jawaban Lengkap (JSON)'\n];\n\nfunction jsonOut(obj) {\n  return ContentService.createTextOutput(JSON.stringify(obj))\n    .setMimeType(ContentService.MimeType.JSON);\n}\n\nfunction getOrCreateSheet(name, headers, bg) {\n  const ss = SpreadsheetApp.getActiveSpreadsheet();\n  let sh = ss.getSheetByName(name);\n  if (!sh) sh = ss.insertSheet(name);\n  if (sh.getLastRow() === 0) {\n    sh.appendRow(headers);\n    sh.getRange(1, 1, 1, headers.length)\n      .setBackground(bg || '#D97706')\n      .setFontColor('#FFFFFF')\n      .setFontWeight('bold')\n      .setVerticalAlignment('middle');\n    sh.setFrozenRows(1);\n  }\n  return sh;\n}\n\nfunction readAllKegiatan() {\n  const sh = getOrCreateSheet(SHEET_KEGIATAN, KEGIATAN_HEADERS, '#D97706');\n  const last = sh.getLastRow();\n  let records = [];\n  if (last >= 2) {\n    const vals = sh.getRange(2, 1, last - 1, KEGIATAN_HEADERS.length).getValues();\n    records = vals\n      .filter(function(r) { return String(r[1] || r[3] || '').trim() !== ''; })\n      .map(function(r, i) {\n        let answers = {};\n        try { answers = JSON.parse(r[6] || '{}'); } catch (e) {}\n        return {\n          id: String(r[0] || ('keg-sh-' + i)).trim(),\n          registration_no: String(r[1] || '').trim(),\n          created_at: String(r[2] || '').trim(),\n          nama_anak: String(r[3] || '').trim(),\n          kelas_anak: String(r[4] || '').trim(),\n          status: String(r[5] || 'Menunggu Verifikasi').trim(),\n          answers: answers\n        };\n      });\n  }\n\n  let schema = [];\n  let contactWa = null;\n  const setSh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_PENGATURAN);\n  if (setSh && setSh.getLastRow() >= 2) {\n    const sVals = setSh.getRange(2, 1, setSh.getLastRow() - 1, 2).getValues();\n    sVals.forEach(function(r) {\n      if (r[0] === 'schema') {\n        try { schema = JSON.parse(r[1] || '[]'); } catch (e) {}\n      } else if (r[0] === 'contact_wa') {\n        try { contactWa = JSON.parse(r[1] || 'null'); } catch (e) {}\n      }\n    });\n  }\n  return { records: records, schema: schema, contact_wa: contactWa };\n}\n\nfunction doGet(e) {\n  try {\n    const action = (e && e.parameter && e.parameter.action) || 'ping';\n    const ss = SpreadsheetApp.getActiveSpreadsheet();\n\n    if (action === 'ping') {\n      return jsonOut({\n        ok: true,\n        service: 'Pendaftaran Kegiatan MI Tsamrotul Huda',\n        message: 'Apps Script Pendaftaran Kegiatan aktif.',\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        server_time: new Date().toISOString()\n      });\n    }\n\n    if (action === 'list_all') {\n      const data = readAllKegiatan();\n      return jsonOut({\n        ok: true,\n        count: data.records.length,\n        records: data.records,\n        schema: data.schema,\n        contact_wa: data.contact_wa,\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl()\n      });\n    }\n\n    return jsonOut({ ok: false, error: 'Action GET tidak dikenal: ' + action });\n  } catch (err) {\n    return jsonOut({ ok: false, error: err.message });\n  }\n}\n\nfunction doPost(e) {\n  try {\n    const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');\n    const action = body.action || '';\n    const ss = SpreadsheetApp.getActiveSpreadsheet();\n\n    if (action === 'log_kegiatan') {\n      const item = body.record || {};\n      const sh = getOrCreateSheet(SHEET_KEGIATAN, KEGIATAN_HEADERS, '#D97706');\n      const ts = item.created_at || Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');\n      const ans = item.answers || {};\n      sh.appendRow([\n        String(item.id || ('keg-' + Date.now())),\n        String(item.registration_no || ''),\n        String(ts),\n        String(item.nama_anak || ans.nama_anak || '-'),\n        String(item.kelas_anak || ans.kelas_anak || '-'),\n        String(item.status || 'Menunggu Verifikasi'),\n        JSON.stringify(ans)\n      ]);\n      return jsonOut({\n        ok: true,\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        message: 'Pendaftaran kegiatan tercatat di Google Sheet.'\n      });\n    }\n\n    if (action === 'sync_all_kegiatan') {\n      const list = Array.isArray(body.records) ? body.records : [];\n      const schema = Array.isArray(body.schema) ? body.schema : [];\n      const contactWa = body.contact_wa || null;\n\n      const sh = getOrCreateSheet(SHEET_KEGIATAN, KEGIATAN_HEADERS, '#D97706');\n      sh.clearContents();\n      sh.appendRow(KEGIATAN_HEADERS);\n      sh.getRange(1, 1, 1, KEGIATAN_HEADERS.length).setBackground('#D97706').setFontColor('#FFFFFF').setFontWeight('bold');\n      if (list.length > 0) {\n        const rows = list.map(function(item) {\n          const ans = item.answers || {};\n          return [\n            String(item.id || ''),\n            String(item.registration_no || ''),\n            String(item.created_at || ''),\n            String(item.nama_anak || ans.nama_anak || '-'),\n            String(item.kelas_anak || ans.kelas_anak || '-'),\n            String(item.status || 'Menunggu Verifikasi'),\n            JSON.stringify(ans)\n          ];\n        });\n        sh.getRange(2, 1, rows.length, KEGIATAN_HEADERS.length).setValues(rows);\n      }\n\n      const setSh = getOrCreateSheet(SHEET_PENGATURAN, ['Key', 'Value_JSON'], '#174C3C');\n      setSh.clearContents();\n      setSh.appendRow(['Key', 'Value_JSON']);\n      setSh.getRange(1, 1, 1, 2).setBackground('#174C3C').setFontColor('#FFFFFF').setFontWeight('bold');\n      setSh.appendRow(['schema', JSON.stringify(schema)]);\n      if (contactWa) setSh.appendRow(['contact_wa', JSON.stringify(contactWa)]);\n\n      return jsonOut({\n        ok: true,\n        saved_count: list.length,\n        sheet_name: ss.getName(),\n        sheet_url: ss.getUrl(),\n        message: 'Berhasil menyimpan ' + list.length + ' pendaftar kegiatan ke Google Sheet.'\n      });\n    }\n\n    return jsonOut({ ok: false, error: 'Action POST tidak dikenal: ' + action });\n  } catch (err) {\n    return jsonOut({ ok: false, error: err.message });\n  }\n}\n"; }
+function downloadKegiatanAppsScript() {
+  const blob = new Blob([getKegiatanAppsScriptCode()], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'Script_Kegiatan.gs';
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+  showToast('File Script_Kegiatan.gs berhasil diunduh.');
+}
+function copyKegiatanAppsScript() { copyTextSafe(getKegiatanAppsScriptCode(), 'Kode Apps Script Pendaftaran Kegiatan berhasil disalin!'); }
+
+async function pushKegiatanToSheet() {
+  const db = loadDB();
+  const url = String(db.settings?.kegiatan_gas_url || '').trim();
+  if (!url) { showToast('Masukkan & simpan Tautan Apps Script Khusus Pendaftaran Kegiatan terlebih dahulu.', 'error'); return; }
+  try {
+    const list = loadKegiatanRegs();
+    const schema = loadKegiatanSchema();
+    const contactWa = loadKegiatanContactWa();
+    setSyncStatusById('kegiatan-sync-status', `Mengirim ${list.length} pendaftar kegiatan ke Google Sheet...`);
+    const res = await forwardToGAS(url, { action: 'sync_all_kegiatan', records: list, schema, contact_wa: contactWa });
+    if (!res || res.ok === false) throw new Error((res && res.error) || 'Respons tidak valid.');
+    db.settings = db.settings || {};
+    db.settings.last_kegiatan_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+    if (res.sheet_url) { db.settings.kegiatan_sheet_url = res.sheet_url; STATE.settings.kegiatan_sheet_url = res.sheet_url; }
+    saveDB(db);
+    STATE.settings.last_kegiatan_sync = db.settings.last_kegiatan_sync;
+    const msg = `Berhasil mengirim ${res.saved_count ?? list.length} pendaftar kegiatan ke Google Sheet.`;
+    showToast(msg); setSyncStatusById('kegiatan-sync-status', msg, false); render();
+  } catch (err) {
+    const m = 'Gagal kirim Kegiatan ke Sheet: ' + (err.message || err);
+    showToast(m, 'error'); setSyncStatusById('kegiatan-sync-status', m, true);
+  }
+}
+
+async function pullKegiatanFromSheet() {
+  const db = loadDB();
+  const url = String(db.settings?.kegiatan_gas_url || '').trim();
+  if (!url) { showToast('Masukkan & simpan Tautan Apps Script Khusus Pendaftaran Kegiatan terlebih dahulu.', 'error'); return; }
+  try {
+    setSyncStatusById('kegiatan-sync-status', 'Mengambil data pendaftar kegiatan dari Google Sheet...');
+    const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=list_all');
+    const json = await res.json();
+    if (!json || json.ok === false) throw new Error((json && json.error) || 'Gagal membaca data.');
+    if (json.sheet_url) {
+      db.settings = db.settings || {};
+      db.settings.kegiatan_sheet_url = json.sheet_url;
+      STATE.settings.kegiatan_sheet_url = json.sheet_url;
+      saveDB(db);
+    }
+    const incoming = Array.isArray(json.records) ? json.records : [];
+    showConfirmModal(
+      `Pulihkan ${incoming.length} Pendaftar Kegiatan dari Sheet?`,
+      `Ditemukan ${incoming.length} data pendaftar kegiatan di Google Sheet. Data di website akan diperbarui mengikuti Google Sheet. Lanjutkan?`,
+      () => {
+        saveKegiatanRegs(incoming);
+        if (Array.isArray(json.schema) && json.schema.length) saveKegiatanSchema(json.schema);
+        if (json.contact_wa && json.contact_wa.phone) saveKegiatanContactWa(json.contact_wa.phone, json.contact_wa.label || 'Panitia Kegiatan');
+        const fdb = loadDB();
+        fdb.settings = fdb.settings || {};
+        fdb.settings.last_kegiatan_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+        saveDB(fdb);
+        STATE.settings.last_kegiatan_sync = fdb.settings.last_kegiatan_sync;
+        showToast(`${incoming.length} data pendaftar kegiatan berhasil dipulihkan dari Google Sheet.`);
+        render();
+      },
+      'Ya, Pulihkan'
+    );
+  } catch (err) {
+    const m = 'Gagal menarik Kegiatan dari Sheet: ' + (err.message || err);
+    showToast(m, 'error'); setSyncStatusById('kegiatan-sync-status', m, true);
   }
 }
 
@@ -9496,9 +10164,13 @@ function buildSiswaListTabHTML() {
             ${kelasList.map(k => `<option value="${esc(k)}" ${SISWA_FILTER_KELAS === k ? 'selected' : ''}>Kelas ${esc(k)}</option>`).join('')}
           </select>
         </div>
-        <button type="button" onclick="openSiswaEditModal(null)" class="px-4 py-2 rounded-xl text-xs font-bold btn-primary inline-flex items-center gap-1.5 shrink-0 cursor-pointer">
-          <i data-lucide="user-plus" class="w-4 h-4"></i> Tambah Siswa
-        </button>
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button type="button" onclick="pullSiswaFromSheet()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="cloud-download" class="w-3.5 h-3.5"></i> Tarik Sheet</button>
+          <button type="button" onclick="pushSiswaToSheet()" class="px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i> Kirim Sheet</button>
+          <button type="button" onclick="openSiswaEditModal(null)" class="px-4 py-2 rounded-xl text-xs font-bold btn-primary inline-flex items-center gap-1.5 cursor-pointer">
+            <i data-lucide="user-plus" class="w-4 h-4"></i> Tambah Siswa
+          </button>
+        </div>
       </div>
 
       <div id="siswa-bulk-bar">${buildSiswaBulkBarHTML()}</div>
@@ -10230,6 +10902,7 @@ function getDefaultMenusForRole(role) {
   if (role === 'admin') return ['dashboard', 'prestasi', 'guru', 'siswa', 'admission', 'announcements', 'settings'];
   if (role === 'operator_ppdb') return ['dashboard', 'admission', 'announcements'];
   if (role === 'operator_prestasi') return ['prestasi'];
+  if (role === 'operator_absensi') return ['siswa'];
   return ['dashboard'];
 }
 
