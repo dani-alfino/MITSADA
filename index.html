@@ -761,7 +761,9 @@ const API = async (endpoint, opts = {}) => {
     const savedDocs = [];
 
     for (const [field, label, required] of docDefs) {
-      const file = fd.get(field);
+      const rawFd = fd.get(field);
+      const fallback = (typeof PPDB_MOBILE_FILES !== 'undefined' && PPDB_MOBILE_FILES[field]) ? PPDB_MOBILE_FILES[field] : null;
+      const file = (rawFd instanceof File && rawFd.name && rawFd.size > 0) ? rawFd : fallback;
       if (!file || !(file instanceof File) || !file.name) {
         if (required) throw new Error(`Dokumen wajib belum diunggah: ${label}.`);
         continue;
@@ -770,23 +772,29 @@ const API = async (endpoint, opts = {}) => {
       if (!isAllowedImageOrPdf(file)) {
         throw new Error(`Format ${label} harus berupa file gambar (JPG, PNG, WebP, HEIC, GIF, BMP, TIFF, SVG, dll.) atau PDF.`);
       }
-      if (file.size > 5 * 1024 * 1024) {
-        throw new Error(`Ukuran ${label} melebihi batas maksimal 5 MB.`);
+      const isPdf = isAllowedPdfFile(file);
+      const maxBytes = isPdf ? 5 * 1024 * 1024 : 20 * 1024 * 1024;
+      if (file.size > maxBytes) {
+        throw new Error(`Ukuran ${label} melebihi batas maksimal ${isPdf ? '5 MB (PDF)' : '20 MB (Foto)'}.`);
       }
-      const { dataUrl, base64 } = await readFileAsBase64(file);
+      const processed = await compressPpdbImageIfNeeded(file);
       savedDocs.push({
         doc_type: field,
         label,
-        original_name: file.name,
-        stored_name: `${regNo}_${field}.${ext || (inferDocumentMime(file) === 'application/pdf' ? 'pdf' : 'jpg')}`,
-        mime_type: inferDocumentMime(file),
-        file_size: file.size,
+        original_name: processed.fileName || file.name,
+        stored_name: `${regNo}_${field}.${processed.ext || ext || (isPdf ? 'pdf' : 'jpg')}`,
+        mime_type: processed.mimeType || inferDocumentMime(file),
+        file_size: processed.size || file.size,
         // Simpan preview hanya jika ukuran kecil (< 250KB) agar localStorage tidak penuh
-        data_url: file.size <= 250 * 1024 ? dataUrl : '',
+        data_url: (processed.size || file.size) <= 250 * 1024 ? processed.dataUrl : '',
         drive_url: '',
         drive_file_id: '',
-        _base64: gasUrl ? base64 : '',
+        _base64: gasUrl ? processed.base64 : '',
       });
+    }
+    // Bersihkan cadangan memori HP setelah semua berkas berhasil dibaca
+    if (typeof PPDB_MOBILE_FILES !== 'undefined') {
+      Object.keys(PPDB_MOBILE_FILES).forEach(k => delete PPDB_MOBILE_FILES[k]);
     }
 
     const now = new Date().toISOString();
@@ -816,10 +824,16 @@ const API = async (endpoint, opts = {}) => {
       const bgDocs = savedDocs.map(doc => ({ ...doc }));
       const bgRecordId = record.id;
       const bgData = { ...d };
+      const totalDocs = bgDocs.length;
+      setPpdbUploadStatus('uploading', 0, totalDocs, `Menyiapkan upload ${totalDocs} berkas ke Google Drive & Google Sheet... Mohon jangan tutup halaman ini.`);
       setTimeout(async () => {
+        const docUrls = {};
+        let uploadedCount = 0;
+        let failedCount = 0;
         try {
-          const docUrls = {};
-          for (const sd of bgDocs) {
+          for (let i = 0; i < bgDocs.length; i++) {
+            const sd = bgDocs[i];
+            setPpdbUploadStatus('uploading', i, totalDocs, `Mengunggah berkas ${i + 1}/${totalDocs}: ${sd.label}... Mohon jangan tutup halaman ini.`);
             let finalUrl = '';
             let finalFileId = '';
             if (sd._base64) {
@@ -831,10 +845,13 @@ const API = async (endpoint, opts = {}) => {
                 file_name: sd.original_name,
                 mime_type: sd.mime_type,
                 base64_data: sd._base64,
-              }, 25000);
-              if (gasRes && gasRes.ok) {
-                finalUrl = gasRes.storage_url || '';
+              }, 30000);
+              if (gasRes && gasRes.ok && gasRes.storage_url) {
+                finalUrl = gasRes.storage_url;
                 finalFileId = gasRes.drive_file_id || '';
+                uploadedCount++;
+              } else {
+                failedCount++;
               }
             }
             docUrls[`doc_${sd.doc_type}_url`] = finalUrl || `Lokal: ${sd.original_name}`;
@@ -849,7 +866,8 @@ const API = async (endpoint, opts = {}) => {
               }
             }
           }
-          await forwardToGAS(gasUrl, {
+          setPpdbUploadStatus('uploading', totalDocs, totalDocs, 'Menyimpan data pendaftaran ke Google Sheet...');
+          const sheetRes = await forwardToGAS(gasUrl, {
             action: 'log_registration',
             data: {
               ...bgData,
@@ -858,12 +876,25 @@ const API = async (endpoint, opts = {}) => {
               status: record.status,
               ...docUrls,
             },
-          }, 20000);
+          }, 25000);
           if (STATE.isAdmin) {
             STATE.registrations = loadDB().registrations || [];
           }
-        } catch (_) {}
-      }, 50);
+          if (sheetRes && sheetRes.ok) {
+            if (failedCount === 0) {
+              setPpdbUploadStatus('done', totalDocs, totalDocs, `Semua berkas (${uploadedCount}/${totalDocs}) & data pendaftaran berhasil tersimpan di Google Sheet! Halaman aman ditutup.`);
+            } else {
+              setPpdbUploadStatus('partial', uploadedCount, totalDocs, `Data pendaftaran tersimpan di Google Sheet (${uploadedCount}/${totalDocs} berkas terunggah). Simpan bukti ini untuk cadangan panitia.`);
+            }
+          } else {
+            setPpdbUploadStatus('error', uploadedCount, totalDocs, 'Koneksi ke Google Sheet terganggu/lambat. Simpan bukti pendaftaran ini dan kirim ke WhatsApp panitia bila perlu.');
+          }
+        } catch (_) {
+          setPpdbUploadStatus('error', uploadedCount, totalDocs, 'Koneksi terputus saat mengirim ke Google Sheet. Simpan bukti pendaftaran ini dan hubungi panitia bila perlu.');
+        }
+      }, 60);
+    } else {
+      setPpdbUploadStatus('done', 0, 0, 'Pendaftaran tersimpan secara lokal di perangkat ini.');
     }
 
     return {
@@ -1424,7 +1455,7 @@ function render() {
   else if (STATE.route === 'admin') root.innerHTML = STATE.isAdmin ? viewAdminDashboard() : viewAdminLogin();
   lucide.createIcons();
   if (STATE.route === 'beranda') startHeroAutoplay(); else stopHeroAutoplay();
-  if (STATE.route === 'daftar' && STATE.lastReceipt) setTimeout(() => drawCardCodes('receipt-qr', STATE.lastReceipt.registration_no, STATE.lastReceipt.access_code), 60);
+  if (STATE.route === 'daftar' && STATE.lastReceipt) setTimeout(() => { drawCardCodes('receipt-qr', STATE.lastReceipt.registration_no, STATE.lastReceipt.access_code); if (typeof renderPpdbUploadBanner === 'function') renderPpdbUploadBanner(); }, 60);
   if (STATE.route === 'verifikasi') setTimeout(runAutoVerifyFromHash, 60);
   if (STATE.route === 'alumni' && !STATE.alumniSyncedOnce) { STATE.alumniSyncedOnce = true; setTimeout(() => syncAlumniFromSheet(false), 120); }
   updateActiveNav(STATE.route);
@@ -2653,6 +2684,7 @@ function viewDaftar() {
           <h1 class="font-heading font-extrabold text-2xl text-primary">Pendaftaran Berhasil Dikirim!</h1>
           <p class="text-sm text-slate-600">Cetak atau simpan kartu berikut. Scan QR/barcode pada kartu untuk mengecek status <strong>Diterima / Tidak Diterima</strong>.</p>
         </div>
+        <div id="ppdb-upload-status" class="no-print max-w-2xl mx-auto"></div>
         ${buildAdmissionCardHTML(r, 'receipt-qr')}
         ${STATE.settings.wa_group_url ? `
           <div class="max-w-2xl mx-auto p-5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row items-center justify-between gap-4 no-print">
@@ -2798,7 +2830,7 @@ function viewDaftar() {
         <!-- TAHAP 4 -->
         <div data-step="4" class="hidden space-y-4">
           <h2 class="font-heading font-bold text-lg text-primary border-b pb-3">Tahap 4: Upload Dokumen Persyaratan</h2>
-          <p class="text-xs text-slate-500">Unggah <strong>semua jenis gambar</strong> (JPG, PNG, WebP, HEIC, GIF, BMP, TIFF, SVG, dll.) atau <strong>PDF</strong> (maks. 5 MB), atau klik <strong>Foto Kamera HP</strong> untuk memotret KK, Akta, KTP, dan berkas lainnya secara langsung.</p>
+          <p class="text-xs text-slate-500">Unggah <strong>semua jenis gambar</strong> (maks. 20 MB, otomatis dikompres cepat untuk HP) atau <strong>PDF</strong> (maks. 5 MB), atau klik <strong>Foto Kamera HP</strong> untuk memotret KK, Akta, KTP, dan berkas lainnya secara langsung.</p>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             ${[
               ['akta','Akta Kelahiran *',true],
@@ -2882,6 +2914,123 @@ function inferDocumentMime(file) {
   return 'image/jpeg';
 }
 
+const PPDB_MOBILE_FILES = {};
+let PPDB_UPLOAD_STATUS = null;
+
+function setPpdbUploadStatus(phase, done, total, message) {
+  PPDB_UPLOAD_STATUS = { phase, done, total, message };
+  renderPpdbUploadBanner();
+}
+
+function renderPpdbUploadBanner() {
+  const el = document.getElementById('ppdb-upload-status');
+  if (!el || !PPDB_UPLOAD_STATUS) return;
+  const { phase, done, total, message } = PPDB_UPLOAD_STATUS;
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : (phase === 'done' ? 100 : 10);
+  if (phase === 'uploading') {
+    el.innerHTML = `
+      <div class="rounded-2xl border border-amber-300 bg-amber-50 p-4 space-y-2 shadow-xs">
+        <div class="flex items-center gap-2 text-xs font-bold text-amber-950">
+          <span class="inline-block w-3.5 h-3.5 border-2 border-amber-600 border-t-transparent rounded-full animate-spin shrink-0"></span>
+          <span>${esc(message)}</span>
+        </div>
+        <div class="w-full h-2 bg-amber-200/80 rounded-full overflow-hidden">
+          <div class="h-full bg-amber-500 transition-all duration-300" style="width:${pct}%"></div>
+        </div>
+      </div>`;
+  } else if (phase === 'done') {
+    el.innerHTML = `
+      <div class="rounded-2xl border border-emerald-300 bg-emerald-50 p-4 flex items-center gap-2.5 text-xs font-bold text-emerald-900 shadow-xs">
+        <span>✅</span>
+        <span>${esc(message)}</span>
+      </div>`;
+  } else if (phase === 'partial') {
+    el.innerHTML = `
+      <div class="rounded-2xl border border-sky-300 bg-sky-50 p-4 flex items-center gap-2.5 text-xs font-bold text-sky-900 shadow-xs">
+        <span>ℹ️</span>
+        <span>${esc(message)}</span>
+      </div>`;
+  } else {
+    el.innerHTML = `
+      <div class="rounded-2xl border border-rose-300 bg-rose-50 p-4 flex items-center gap-2.5 text-xs font-bold text-rose-900 shadow-xs">
+        <span>⚠️</span>
+        <span>${esc(message)}</span>
+      </div>`;
+  }
+}
+
+window.addEventListener('beforeunload', (ev) => {
+  if (PPDB_UPLOAD_STATUS && PPDB_UPLOAD_STATUS.phase === 'uploading') {
+    ev.preventDefault();
+    ev.returnValue = '';
+  }
+});
+
+async function compressPpdbImageIfNeeded(file, maxDim = 1280, quality = 0.78) {
+  const isPdf = isAllowedPdfFile(file);
+  const canCompress = !isPdf
+    && file.size > 250 * 1024
+    && !/heic|heif|tiff?|dng|raw|cr2|nef|svg/i.test(file.name || '')
+    && (file.type || '').startsWith('image/');
+  if (canCompress) {
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            try {
+              let w = img.naturalWidth || img.width;
+              let h = img.naturalHeight || img.height;
+              if (!w || !h) { reject(new Error('dimensi gambar kosong')); return; }
+              if (w > maxDim || h > maxDim) {
+                const ratio = Math.min(maxDim / w, maxDim / h);
+                w = Math.max(1, Math.round(w * ratio));
+                h = Math.max(1, Math.round(h * ratio));
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(0, 0, w, h);
+              ctx.drawImage(img, 0, 0, w, h);
+              resolve(canvas.toDataURL('image/jpeg', quality));
+            } catch (e) { reject(e); }
+          };
+          img.onerror = () => reject(new Error('gagal decode gambar'));
+          img.src = reader.result;
+        };
+        reader.onerror = () => reject(new Error('gagal baca file'));
+        reader.readAsDataURL(file);
+      });
+      const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      const approxBytes = Math.round((base64.length * 3) / 4);
+      const baseName = (file.name || 'berkas').replace(/\.[^.]+$/, '');
+      return {
+        dataUrl,
+        base64,
+        size: approxBytes,
+        mimeType: 'image/jpeg',
+        ext: 'jpg',
+        fileName: baseName + '.jpg',
+      };
+    } catch (_) {
+      // Fallback ke file asli jika browser gagal kompres
+    }
+  }
+  const raw = await readFileAsBase64(file);
+  const ext = (file.name && file.name.includes('.')) ? file.name.split('.').pop().toLowerCase() : (isPdf ? 'pdf' : 'jpg');
+  return {
+    dataUrl: raw.dataUrl,
+    base64: raw.base64,
+    size: file.size,
+    mimeType: inferDocumentMime(file),
+    ext,
+    fileName: file.name || ('berkas.' + ext),
+  };
+}
+
 function previewFileLabel(input) {
   const box = input.parentElement.querySelector('.file-meta');
   if (!input.files || !input.files[0]) { box.textContent = 'Belum ada file dipilih.'; return; }
@@ -2892,11 +3041,17 @@ function previewFileLabel(input) {
     showToast('Format file harus berupa gambar atau PDF.', 'error');
     return;
   }
-  if (f.size > 5 * 1024 * 1024) {
+  const isPdfFile = isAllowedPdfFile(f);
+  const maxBytes = isPdfFile ? 5 * 1024 * 1024 : 20 * 1024 * 1024;
+  if (f.size > maxBytes) {
     input.value = '';
-    box.textContent = '❌ Ukuran melebihi 5 MB.';
-    showToast('Ukuran maksimal file 5 MB.', 'error');
+    if (input.name) delete PPDB_MOBILE_FILES[input.name];
+    box.textContent = isPdfFile ? '❌ Ukuran PDF melebihi 5 MB.' : '❌ Ukuran foto melebihi 20 MB.';
+    showToast(isPdfFile ? 'Ukuran maksimal PDF 5 MB.' : 'Ukuran maksimal foto 20 MB.', 'error');
     return;
+  }
+  if (input.name) {
+    PPDB_MOBILE_FILES[input.name] = f;
   }
   const sizeKb = Math.max(1, Math.round(f.size / 1024));
   if (isAllowedPdfFile(f)) {
@@ -2918,6 +3073,7 @@ function moveStep(delta) {
     const currentDiv = form.querySelector(`[data-step="${STATE.formStep}"]`);
     const inputs = currentDiv.querySelectorAll('input, select, textarea');
     for (const inp of inputs) {
+      if (inp.type === 'file' && inp.name && typeof PPDB_MOBILE_FILES !== 'undefined' && PPDB_MOBILE_FILES[inp.name]) continue;
       if (!inp.checkValidity()) { inp.reportValidity(); return; }
     }
     if (STATE.formStep === 1 && form.student_nik) {
@@ -2964,20 +3120,30 @@ function capturePpdbPhotoIntoInput(camInput, targetId) {
   if (!file) return;
   const target = document.getElementById(targetId);
   if (!target) return;
+  // Simpan langsung di memori JS sebagai cadangan untuk WebView WhatsApp / browser HP lama
+  if (target.name) {
+    PPDB_MOBILE_FILES[target.name] = file;
+    target.dataset.hasMobileFile = '1';
+    target.removeAttribute('required');
+  }
   try {
     const dt = new DataTransfer();
     dt.items.add(file);
     target.files = dt.files;
-    if (typeof previewFileLabel === 'function') previewFileLabel(target);
-    const meta = target.closest('div')?.querySelector('.file-meta');
-    if (meta && file.type && file.type.startsWith('image/')) {
-      const url = URL.createObjectURL(file);
-      meta.innerHTML = `<div class="flex items-center gap-2 mt-1"><img src="${url}" alt="Pratinjau" class="w-10 h-10 rounded-lg object-cover border border-black/10"><span class="text-emerald-700 font-semibold truncate">${esc(file.name)} (${Math.max(1, Math.round(file.size/1024))} KB)</span></div>`;
-    }
-    showToast('Foto berkas berhasil diambil dari kamera!');
-  } catch (err) {
-    showToast('Tidak dapat melampirkan foto kamera: ' + err.message, 'error');
+  } catch (_) {
+    // Tetap aman: file sudah tersimpan di PPDB_MOBILE_FILES[target.name]
   }
+  const meta = target.closest('div')?.querySelector('.file-meta');
+  const sizeKb = Math.max(1, Math.round(file.size / 1024));
+  if (meta) {
+    if ((file.type || '').startsWith('image/') && typeof URL !== 'undefined' && URL.createObjectURL) {
+      const url = URL.createObjectURL(file);
+      meta.innerHTML = `<div class="flex items-center gap-2 mt-1"><img src="${url}" alt="Pratinjau" class="w-10 h-10 rounded-lg object-cover border border-black/10"><span class="text-emerald-700 font-semibold truncate">✓ ${esc(file.name)} (${sizeKb} KB — siap dikompres otomatis)</span></div>`;
+    } else {
+      meta.innerHTML = `<span class="text-emerald-700 font-semibold">✓ ${esc(file.name)} (${sizeKb} KB)</span>`;
+    }
+  }
+  showToast('Foto berkas berhasil diambil dari kamera!');
   camInput.value = '';
 }
 
