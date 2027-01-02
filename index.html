@@ -506,6 +506,7 @@ const DEFAULT_DB = {
     gas_webhook_url: 'https://script.google.com/macros/s/AKfycbwpnGUnUk52OS8K22WJKSrbvdkKPzhuQdFkR211C9qKTdKA7m5MuGcRmcxWzNOYQbpXzQ/exec',
     kegiatan_gas_url: 'https://script.google.com/macros/s/AKfycbzeQdbFA92IlLkqviUNnIa67vyfXl9IgLoGKszUfTE_AZTkVpK1mMtI46sMssKrlrR1/exec',
     siswa_gas_url: 'https://script.google.com/macros/s/AKfycbz-FhktUCn3qxbQeSuF3BRXs63pJmiZ3itaHY-7FiYxeN7mESt3bJ4ls202ZSf7gC2O/exec',
+    unified_gas_url: 'https://script.google.com/macros/s/AKfycbyXLPP7O3TlcZBdK9PIDw2fvsdB9-Z47vOA6G5L6J8oSKw_s70NyUCfhSjDvAHi1YKc-g/exec',
     schedules: [
       { label: 'Gelombang 1 (Early Bird)', period: '1 Januari – 28 Februari 2027', note: 'Potongan biaya pengembangan' },
       { label: 'Gelombang 2 (Reguler)', period: '1 Maret – 30 April 2027', note: 'Selama kuota masih tersedia' },
@@ -578,6 +579,7 @@ function loadDB() {
     if (!String(parsed.settings.gas_webhook_url || '').trim()) parsed.settings.gas_webhook_url = DEFAULT_DB.settings.gas_webhook_url;
     if (!String(parsed.settings.kegiatan_gas_url || '').trim()) parsed.settings.kegiatan_gas_url = DEFAULT_DB.settings.kegiatan_gas_url;
     if (!String(parsed.settings.siswa_gas_url || '').trim()) parsed.settings.siswa_gas_url = DEFAULT_DB.settings.siswa_gas_url;
+    if (!String(parsed.settings.unified_gas_url || '').trim()) parsed.settings.unified_gas_url = DEFAULT_DB.settings.unified_gas_url;
     return parsed;
   } catch {
     return JSON.parse(JSON.stringify(DEFAULT_DB));
@@ -586,6 +588,9 @@ function loadDB() {
 
 function saveDB(db) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+  if (typeof scheduleUnifiedAutoPush === 'function' && !_suppressUnifiedAutoPush && typeof STATE !== 'undefined' && STATE.isAdmin) {
+    scheduleUnifiedAutoPush('Perubahan data Admin');
+  }
 }
 
 function genAccessCode(len = 6) {
@@ -3377,9 +3382,85 @@ async function autoSyncKegiatanFromSheet(silent = true) {
   }
 }
 
+let _unifiedAutoSyncInFlight = false;
+let _unifiedInitialPullDone = false;
+let _suppressUnifiedAutoPush = false;
+let _unifiedPushTimer = null;
+
+async function autoPullUnifiedBundle(silent = true) {
+  const url = typeof getUnifiedGasUrl === 'function' ? getUnifiedGasUrl() : String(loadDB().settings?.unified_gas_url || '').trim();
+  if (!url || !url.startsWith('http') || _unifiedAutoSyncInFlight) return { ok: false, skipped: true };
+  _unifiedAutoSyncInFlight = true;
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 15000) : null;
+  try {
+    const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=loadAll', {
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    const json = await res.json();
+    if (!json || !json.ok || !json.bundle) return { ok: false };
+    _suppressUnifiedAutoPush = true;
+    try {
+      if (typeof applyRecoveredBundle === 'function') applyRecoveredBundle(json.bundle);
+      const freshDb = loadDB();
+      freshDb.settings = freshDb.settings || {};
+      freshDb.settings.last_full_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(freshDb));
+      STATE.settings.last_full_sync = freshDb.settings.last_full_sync;
+    } finally {
+      _suppressUnifiedAutoPush = false;
+    }
+    if (typeof render === 'function') render();
+    if (!silent) showToast('Semua data berhasil disinkronkan dari Apps Script Terpadu!', 'success');
+    return { ok: true };
+  } catch (_) {
+    return { ok: false };
+  } finally {
+    _unifiedInitialPullDone = true;
+    if (timer) clearTimeout(timer);
+    _unifiedAutoSyncInFlight = false;
+  }
+}
+
+function scheduleUnifiedAutoPush(reason = 'Sinkronisasi Otomatis') {
+  if (!_unifiedInitialPullDone || _suppressUnifiedAutoPush) return;
+  const url = typeof getUnifiedGasUrl === 'function' ? getUnifiedGasUrl() : '';
+  if (!url || !url.startsWith('http')) return;
+  if (_unifiedPushTimer) clearTimeout(_unifiedPushTimer);
+  _unifiedPushTimer = setTimeout(async () => {
+    if (_unifiedAutoSyncInFlight || _suppressUnifiedAutoPush) return;
+    _unifiedAutoSyncInFlight = true;
+    try {
+      const payload = {
+        action: 'saveAll',
+        snapshot_label: reason + ' (' + (STATE.currentUser?.full_name || 'Admin') + ')',
+        bundle: typeof buildCurrentFullBundle === 'function' ? buildCurrentFullBundle() : null,
+      };
+      if (!payload.bundle) return;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (json && json.ok) {
+        const freshDb = loadDB();
+        freshDb.settings = freshDb.settings || {};
+        freshDb.settings.last_full_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(freshDb));
+        STATE.settings.last_full_sync = freshDb.settings.last_full_sync;
+      }
+    } catch (_) {
+    } finally {
+      _unifiedAutoSyncInFlight = false;
+    }
+  }, 3000);
+}
+
 function autoSyncAllFromSheets() {
   try {
     Promise.allSettled([
+      autoPullUnifiedBundle(true),
       typeof mergePpdbRecordsFromSheet === 'function' ? mergePpdbRecordsFromSheet(true) : Promise.resolve(),
       autoSyncSiswaFromSheet(true),
       autoSyncPrestasiFromSheet(true),
