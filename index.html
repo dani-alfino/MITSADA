@@ -508,7 +508,12 @@ const DEFAULT_DB = {
     siswa_gas_url: 'https://script.google.com/macros/s/AKfycbz-FhktUCn3qxbQeSuF3BRXs63pJmiZ3itaHY-7FiYxeN7mESt3bJ4ls202ZSf7gC2O/exec',
     unified_gas_url: 'https://script.google.com/macros/s/AKfycbyXLPP7O3TlcZBdK9PIDw2fvsdB9-Z47vOA6G5L6J8oSKw_s70NyUCfhSjDvAHi1YKc-g/exec',
     alumni_gas_url: 'https://script.google.com/macros/s/AKfycbzkWQT8LKaKvFunQ8SSkwPS9rp28iihNt0rCiwHuNTXyNvzhUwZwoG4qAQT38I9D0LnYQ/exec',
-    alumni_sheet_url: 'https://script.google.com/macros/s/AKfycbzkWQT8LKaKvFunQ8SSkwPS9rp28iihNt0rCiwHuNTXyNvzhUwZwoG4qAQT38I9D0LnYQ/exec',
+    alumni_sheet_url: '',
+    ppdb_sheet_url: 'https://docs.google.com/spreadsheets/d/1dchhWtWKHKyqAZ6KR8YZfYCGSZxFrlGxV8H_ue8x114/edit',
+    ppdb_drive_folder_url: 'https://drive.google.com/drive/folders/1T43AQ_z1EFzsKaNiFpFGnp2MELIIBi7r',
+    kegiatan_sheet_url: 'https://docs.google.com/spreadsheets/d/1XUqBCZL4TUWpIVoSQhYOovAWYupt5QgkHGrhqPV6f0Q/edit',
+    siswa_sheet_url: 'https://docs.google.com/spreadsheets/d/1rOcYaQhEdhU4DpTgBBHh1oqf4T5CvMDU6VFBQ2E5fcc/edit',
+    siswa_drive_folder_url: 'https://drive.google.com/drive/folders/19JGSFtviJUwuyiXyb0xpT0bk_q1jV6ys',
     schedules: [
       { label: 'Gelombang 1 (Early Bird)', period: '1 Januari – 28 Februari 2027', note: 'Potongan biaya pengembangan' },
       { label: 'Gelombang 2 (Reguler)', period: '1 Maret – 30 April 2027', note: 'Selama kuota masih tersedia' },
@@ -583,7 +588,12 @@ function loadDB() {
     if (!String(parsed.settings.siswa_gas_url || '').trim()) parsed.settings.siswa_gas_url = DEFAULT_DB.settings.siswa_gas_url;
     if (!String(parsed.settings.unified_gas_url || '').trim()) parsed.settings.unified_gas_url = DEFAULT_DB.settings.unified_gas_url;
     if (!String(parsed.settings.alumni_gas_url || '').trim()) parsed.settings.alumni_gas_url = DEFAULT_DB.settings.alumni_gas_url;
-    if (!String(parsed.settings.alumni_sheet_url || '').trim()) parsed.settings.alumni_sheet_url = DEFAULT_DB.settings.alumni_sheet_url;
+    if (String(parsed.settings.alumni_sheet_url || '').includes('script.google.com')) parsed.settings.alumni_sheet_url = '';
+    if (!String(parsed.settings.ppdb_sheet_url || '').trim()) parsed.settings.ppdb_sheet_url = DEFAULT_DB.settings.ppdb_sheet_url;
+    if (!String(parsed.settings.ppdb_drive_folder_url || '').trim()) parsed.settings.ppdb_drive_folder_url = DEFAULT_DB.settings.ppdb_drive_folder_url;
+    if (!String(parsed.settings.kegiatan_sheet_url || '').trim()) parsed.settings.kegiatan_sheet_url = DEFAULT_DB.settings.kegiatan_sheet_url;
+    if (!String(parsed.settings.siswa_sheet_url || '').trim()) parsed.settings.siswa_sheet_url = DEFAULT_DB.settings.siswa_sheet_url;
+    if (!String(parsed.settings.siswa_drive_folder_url || '').trim()) parsed.settings.siswa_drive_folder_url = DEFAULT_DB.settings.siswa_drive_folder_url;
     return parsed;
   } catch {
     return JSON.parse(JSON.stringify(DEFAULT_DB));
@@ -1010,6 +1020,9 @@ const API = async (endpoint, opts = {}) => {
     rec.admin_note = String(fd.get('admin_note') || '');
     rec.updated_at = new Date().toISOString();
     saveDB(db);
+    if (typeof autoPushPpdbStatusToSheet === 'function') {
+      autoPushPpdbStatusToSheet(rec.registration_no, rec.status, rec.admin_note);
+    }
     return { ok: true };
   }
 
@@ -1018,6 +1031,7 @@ const API = async (endpoint, opts = {}) => {
     const regNo = String(fd.get('registration_no') || '');
     db.registrations = db.registrations.filter(r => r.registration_no !== regNo);
     saveDB(db);
+    if (typeof scheduleModuleAutoPush === 'function') scheduleModuleAutoPush('ppdb');
     return { ok: true };
   }
 
@@ -3413,10 +3427,12 @@ async function mergePpdbRecordsFromSheet(silent = true) {
     if (json.sheet_url) freshDb.settings.ppdb_sheet_url = json.sheet_url;
     if (json.folder_url) freshDb.settings.ppdb_drive_folder_url = json.folder_url;
     freshDb.settings.last_ppdb_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
-    try { saveDB(freshDb); } catch (_) {}
+    _suppressModuleAutoPush = true;
+    try { saveDB(freshDb); } catch (_) {} finally { _suppressModuleAutoPush = false; }
     STATE.registrations = freshDb.registrations;
     STATE.registeredCount = freshDb.registrations.length;
     STATE.settings.last_ppdb_sync = freshDb.settings.last_ppdb_sync;
+    if (typeof updateAdminAutoSyncStatus === 'function') updateAdminAutoSyncStatus('done', 'Sinkron otomatis PPDB • ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
     if (added > 0) {
       showToast(`${added} pendaftar PPDB baru masuk dari Google Sheet!`, 'success');
       if (STATE.route === 'admin') render();
@@ -3429,6 +3445,7 @@ async function mergePpdbRecordsFromSheet(silent = true) {
     if (!silent) showToast('Tidak dapat terhubung ke Google Sheet PPDB.', 'error');
     return { ok: false, added: 0 };
   } finally {
+    if (typeof _autoPullReady === 'object') _autoPullReady.ppdb = true;
     if (timer) clearTimeout(timer);
     _ppdbAutoSyncInFlight = false;
   }
@@ -3455,16 +3472,21 @@ async function autoSyncSiswaFromSheet(silent = true) {
     let changed = false;
     const incomingSiswa = Array.isArray(json.siswa) ? json.siswa : [];
     const incomingAbs = Array.isArray(json.absensi) ? json.absensi : [];
-    if (incomingSiswa.length > 0) {
-      saveSiswa(incomingSiswa);
-      changed = true;
+    _suppressModuleAutoPush = true;
+    try {
+      if (incomingSiswa.length > 0) {
+        saveSiswa(incomingSiswa);
+        changed = true;
+      }
+      if (incomingAbs.length > 0) {
+        saveSiswaAbsensi(incomingAbs);
+        changed = true;
+      }
+      fdb.settings.last_siswa_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+      try { saveDB(fdb); } catch (_) {}
+    } finally {
+      _suppressModuleAutoPush = false;
     }
-    if (incomingAbs.length > 0) {
-      saveSiswaAbsensi(incomingAbs);
-      changed = true;
-    }
-    fdb.settings.last_siswa_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
-    try { saveDB(fdb); } catch (_) {}
     STATE.settings.last_siswa_sync = fdb.settings.last_siswa_sync;
     if (changed && STATE.route === 'admin' && (STATE.adminTab === 'siswa' || STATE.adminTab === 'dashboard')) {
       render();
@@ -3474,6 +3496,7 @@ async function autoSyncSiswaFromSheet(silent = true) {
   } catch (_) {
     return { ok: false };
   } finally {
+    if (typeof _autoPullReady === 'object') _autoPullReady.siswa = true;
     if (timer) clearTimeout(timer);
     _siswaAutoSyncInFlight = false;
   }
@@ -3507,7 +3530,8 @@ async function autoSyncPrestasiFromSheet(silent = true) {
       changed = true;
     }
     fresh.settings.lastSync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
-    savePrestasiState(fresh);
+    _suppressModuleAutoPush = true;
+    try { savePrestasiState(fresh); } finally { _suppressModuleAutoPush = false; }
     if (changed && (STATE.route === 'prestasi' || (STATE.route === 'admin' && STATE.adminTab === 'prestasi'))) {
       render();
     }
@@ -3516,6 +3540,7 @@ async function autoSyncPrestasiFromSheet(silent = true) {
   } catch (_) {
     return { ok: false };
   } finally {
+    if (typeof _autoPullReady === 'object') _autoPullReady.prestasi = true;
     if (timer) clearTimeout(timer);
     _prestasiAutoSyncInFlight = false;
   }
@@ -3539,16 +3564,21 @@ async function autoSyncKegiatanFromSheet(silent = true) {
     fdb.settings = fdb.settings || {};
     if (json.sheet_url) { fdb.settings.kegiatan_sheet_url = json.sheet_url; STATE.settings.kegiatan_sheet_url = json.sheet_url; }
     let changed = false;
-    if (Array.isArray(json.records) && json.records.length > 0) {
-      saveKegiatanRegs(json.records);
-      changed = true;
+    _suppressModuleAutoPush = true;
+    try {
+      if (Array.isArray(json.records) && json.records.length > 0) {
+        saveKegiatanRegs(json.records);
+        changed = true;
+      }
+      if (Array.isArray(json.schema) && json.schema.length > 0) {
+        saveKegiatanSchema(json.schema);
+        changed = true;
+      }
+      fdb.settings.last_kegiatan_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+      try { saveDB(fdb); } catch (_) {}
+    } finally {
+      _suppressModuleAutoPush = false;
     }
-    if (Array.isArray(json.schema) && json.schema.length > 0) {
-      saveKegiatanSchema(json.schema);
-      changed = true;
-    }
-    fdb.settings.last_kegiatan_sync = new Date().toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
-    try { saveDB(fdb); } catch (_) {}
     STATE.settings.last_kegiatan_sync = fdb.settings.last_kegiatan_sync;
     if (changed && (STATE.route === 'kegiatan' || STATE.route === 'kegiatan-status' || (STATE.route === 'admin' && (STATE.adminTab === 'kegiatan' || STATE.adminTab === 'dashboard')))) {
       render();
@@ -3558,6 +3588,7 @@ async function autoSyncKegiatanFromSheet(silent = true) {
   } catch (_) {
     return { ok: false };
   } finally {
+    if (typeof _autoPullReady === 'object') _autoPullReady.kegiatan = true;
     if (timer) clearTimeout(timer);
     _kegiatanAutoSyncInFlight = false;
   }
@@ -3638,16 +3669,267 @@ function scheduleUnifiedAutoPush(reason = 'Sinkronisasi Otomatis') {
   }, 3000);
 }
 
+let _suppressModuleAutoPush = false;
+const _autoPullReady = { ppdb: false, kegiatan: false, prestasi: false, siswa: false, alumni: false };
+const _autoPushTimers = {};
+const _autoPushInFlight = {};
+let _adminAutoSyncState = { state: 'idle', message: 'Sinkron otomatis aktif — data masuk & tersimpan ke Google Sheet tanpa klik tombol.' };
+let _alumniAutoSyncInFlight = false;
+
+function updateAdminAutoSyncStatus(state, message) {
+  _adminAutoSyncState = { state, message };
+  const el = document.getElementById('admin-auto-sync-status');
+  if (!el) return;
+  const dotCls = state === 'syncing'
+    ? 'bg-sky-500 animate-pulse'
+    : state === 'error'
+      ? 'bg-amber-500'
+      : 'bg-emerald-500';
+  el.innerHTML = `<span class="w-2 h-2 rounded-full shrink-0 ${dotCls}"></span><span class="truncate">${esc(message)}</span>`;
+}
+
+function getModuleSheetUrl(mod) {
+  const db = loadDB();
+  const s = db.settings || {};
+  if (mod === 'ppdb' || mod === 'dashboard') return String(s.ppdb_sheet_url || DEFAULT_DB.settings.ppdb_sheet_url || '').trim();
+  if (mod === 'kegiatan') return String(s.kegiatan_sheet_url || DEFAULT_DB.settings.kegiatan_sheet_url || '').trim();
+  if (mod === 'prestasi') {
+    const ps = loadPrestasiState();
+    return String(ps.settings?.sheetUrl || PRESTASI_DEFAULT_STATE.settings.sheetUrl || '').trim();
+  }
+  if (mod === 'siswa') return String(s.siswa_sheet_url || DEFAULT_DB.settings.siswa_sheet_url || '').trim();
+  if (mod === 'alumni') {
+    const u = String(s.alumni_sheet_url || '').trim();
+    return u.includes('docs.google.com/spreadsheets') ? u : '';
+  }
+  return '';
+}
+
+function renderAdminAutoSyncBar(activeTab) {
+  const st = _adminAutoSyncState || { state: 'idle', message: 'Sinkron otomatis aktif' };
+  const dotCls = st.state === 'syncing' ? 'bg-sky-500 animate-pulse' : (st.state === 'error' ? 'bg-amber-500' : 'bg-emerald-500');
+  const modLabels = {
+    dashboard: 'Google Sheet PPDB',
+    kegiatan: 'Google Sheet Kegiatan',
+    prestasi: 'Google Sheet Prestasi',
+    siswa: 'Google Sheet Siswa & Absensi',
+    alumni: 'Google Sheet Alumni',
+  };
+  let btns = '';
+  if (activeTab === 'dashboard' || activeTab === 'superadmin') {
+    const list = [
+      ['ppdb', 'Sheet PPDB'],
+      ['kegiatan', 'Sheet Kegiatan'],
+      ['prestasi', 'Sheet Prestasi'],
+      ['siswa', 'Sheet Siswa'],
+    ];
+    btns = list.map(([k, lbl]) => {
+      const u = getModuleSheetUrl(k);
+      return u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-xs transition whitespace-nowrap"><i data-lucide="external-link" class="w-3 h-3"></i> ${lbl}</a>` : '';
+    }).join('');
+    const au = getModuleSheetUrl('alumni');
+    if (au) btns += `<a href="${esc(au)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-xs transition whitespace-nowrap"><i data-lucide="external-link" class="w-3 h-3"></i> Sheet Alumni</a>`;
+  } else if (modLabels[activeTab]) {
+    const u = getModuleSheetUrl(activeTab);
+    if (u) {
+      btns = `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition whitespace-nowrap"><i data-lucide="sheet" class="w-3.5 h-3.5"></i> Buka ${modLabels[activeTab]}</a>`;
+    } else if (activeTab === 'alumni') {
+      btns = `<button type="button" onclick="STATE.adminTab='superadmin'; render();" class="px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"><i data-lucide="link" class="w-3 h-3"></i> Atur Link Sheet Alumni</button>`;
+    }
+  }
+  return `
+    <div class="no-print rounded-2xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      <div id="admin-auto-sync-status" class="flex items-center gap-2 text-xs font-semibold text-emerald-950 min-w-0">
+        <span class="w-2 h-2 rounded-full shrink-0 ${dotCls}"></span>
+        <span class="truncate">${esc(st.message)}</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5">
+        ${btns}
+      </div>
+    </div>
+  `;
+}
+
+async function autoSyncAlumniFromSheet(silent = true) {
+  const db = loadDB();
+  const url = String(db.settings?.alumni_gas_url || '').trim();
+  if (!url || !url.startsWith('http') || _alumniAutoSyncInFlight) return { ok: false, skipped: true };
+  _alumniAutoSyncInFlight = true;
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+  try {
+    const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'action=list_all&t=' + Date.now(), {
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    const json = await res.json();
+    const incoming = (json && Array.isArray(json.records)) ? json.records : ((json && Array.isArray(json.rows)) ? json.rows : null);
+    if (!incoming) return { ok: false };
+    _suppressModuleAutoPush = true;
+    try {
+      if (json.sheet_url && String(json.sheet_url).includes('docs.google.com/spreadsheets')) {
+        const fdb = loadDB();
+        fdb.settings = fdb.settings || {};
+        fdb.settings.alumni_sheet_url = json.sheet_url;
+        STATE.settings.alumni_sheet_url = json.sheet_url;
+        try { saveDB(fdb); } catch (_) {}
+      }
+      if (incoming.length > 0) {
+        const cleaned = incoming.map((r, i) => ({
+          id: r.id || ('alm-s-' + i),
+          nama: String(r.nama || '').trim(),
+          ttl: String(r.ttl || '').trim(),
+          nama_ortu: String(r.nama_ortu || '').trim(),
+          tahun_lulus: String(r.tahun_lulus || '').trim(),
+          melanjutkan: String(r.melanjutkan || '').trim(),
+          no_hp: String(r.no_hp || r.nohp || r.hp || '').trim(),
+          cita_cita: String(r.cita_cita || r.citacita || r.cita || '').trim(),
+          foto: String(r.foto || '').trim(),
+          pesan: String(r.pesan || '').trim(),
+          kesan: String(r.kesan || '').trim(),
+        })).filter(x => x.nama || x.ttl || x.nama_ortu || x.tahun_lulus || x.melanjutkan);
+        if (cleaned.length > 0) saveAlumniList(cleaned);
+      }
+    } finally {
+      _suppressModuleAutoPush = false;
+    }
+    if (STATE.route === 'alumni' || (STATE.route === 'admin' && STATE.adminTab === 'alumni')) render();
+    if (!silent) showToast(`Data Alumni tersinkron (${incoming.length} data).`, 'info');
+    return { ok: true, count: incoming.length };
+  } catch (_) {
+    return { ok: false };
+  } finally {
+    _autoPullReady.alumni = true;
+    if (timer) clearTimeout(timer);
+    _alumniAutoSyncInFlight = false;
+  }
+}
+
+async function autoPushPpdbStatusToSheet(regNo, status, adminNote) {
+  const url = String(loadDB().settings?.gas_webhook_url || '').trim();
+  if (!url || !url.startsWith('http')) return;
+  updateAdminAutoSyncStatus('syncing', 'Menyimpan perubahan status PPDB ke Google Sheet...');
+  try {
+    const res = await forwardToGAS(url, { action: 'update_status', registration_no: regNo, status, admin_note: adminNote }, 15000);
+    if (res && res.ok) {
+      updateAdminAutoSyncStatus('done', 'Status PPDB tersimpan otomatis ke Google Sheet • ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
+    } else {
+      scheduleModuleAutoPush('ppdb');
+    }
+  } catch (_) {
+    scheduleModuleAutoPush('ppdb');
+  }
+}
+
+function scheduleModuleAutoPush(mod) {
+  if (_suppressModuleAutoPush || !STATE.isAdmin) return;
+  if (!_autoPullReady[mod]) return;
+  if (_autoPushTimers[mod]) clearTimeout(_autoPushTimers[mod]);
+  _autoPushTimers[mod] = setTimeout(() => { runModuleAutoPush(mod); }, 2000);
+}
+
+async function runModuleAutoPush(mod) {
+  if (_autoPushInFlight[mod] || _suppressModuleAutoPush || !STATE.isAdmin) return;
+  _autoPushInFlight[mod] = true;
+  const timeStr = () => new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  try {
+    const db = loadDB();
+    if (mod === 'ppdb') {
+      const url = String(db.settings?.gas_webhook_url || '').trim();
+      if (!url) return;
+      updateAdminAutoSyncStatus('syncing', 'Menyinkronkan PPDB ke Google Sheet...');
+      const res = await forwardToGAS(url, { action: 'sync_all_registrations', records: Array.isArray(db.registrations) ? db.registrations : [] }, 25000);
+      if (res && res.ok) updateAdminAutoSyncStatus('done', 'PPDB tersimpan otomatis ke Google Sheet • ' + timeStr());
+      else updateAdminAutoSyncStatus('error', 'Gagal menyimpan otomatis PPDB ke Sheet (cek koneksi).');
+    } else if (mod === 'kegiatan') {
+      const url = String(db.settings?.kegiatan_gas_url || '').trim();
+      if (!url) return;
+      updateAdminAutoSyncStatus('syncing', 'Menyinkronkan Pendaftaran Kegiatan ke Google Sheet...');
+      const res = await forwardToGAS(url, {
+        action: 'sync_all_kegiatan',
+        records: loadKegiatanRegs(),
+        schema: loadKegiatanSchema(),
+        contact_wa: typeof loadKegiatanContactWa === 'function' ? loadKegiatanContactWa() : null,
+      }, 25000);
+      if (res && res.ok) updateAdminAutoSyncStatus('done', 'Kegiatan tersimpan otomatis ke Google Sheet • ' + timeStr());
+      else updateAdminAutoSyncStatus('error', 'Gagal menyimpan otomatis Kegiatan ke Sheet.');
+    } else if (mod === 'prestasi') {
+      const ps = loadPrestasiState();
+      const url = String(ps.settings?.sheetApiUrl || '').trim();
+      if (!url) return;
+      updateAdminAutoSyncStatus('syncing', 'Menyinkronkan Prestasi ke Google Sheet...');
+      const recs = Array.isArray(ps.records) ? ps.records : [];
+      for (const r of recs) {
+        for (const pair of [['foto', 'foto_url'], ['sertifikat', 'sertifikat_url']]) {
+          const val = String(r[pair[0]] || '');
+          if (!r[pair[1]] && val.startsWith('data:') && val.includes(',')) {
+            const mimeMatch = val.match(/^data:([^;]+);/);
+            const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+            const ext = mimeType.includes('pdf') ? 'pdf' : (mimeType.includes('png') ? 'png' : 'jpg');
+            const upRes = await forwardToGAS(url, { action: 'upload_file', record_id: r.id || 'PRESTASI', student_name: r.nama || '', doc_type: pair[0], file_name: pair[0] + '.' + ext, mime_type: mimeType, base64_data: val.split(',')[1] }, 30000);
+            if (upRes && upRes.ok && upRes.storage_url) r[pair[1]] = upRes.storage_url;
+          }
+        }
+      }
+      const res = await forwardToGAS(url, { action: 'sync_all_prestasi', records: recs, categories: Array.isArray(ps.categories) ? ps.categories : [] }, 25000);
+      if (res && res.ok) updateAdminAutoSyncStatus('done', 'Prestasi tersimpan otomatis ke Google Sheet • ' + timeStr());
+      else updateAdminAutoSyncStatus('error', 'Gagal menyimpan otomatis Prestasi ke Sheet.');
+    } else if (mod === 'siswa') {
+      const url = String(db.settings?.siswa_gas_url || '').trim();
+      if (!url) return;
+      updateAdminAutoSyncStatus('syncing', 'Menyinkronkan Siswa & Absensi ke Google Sheet...');
+      const res = await forwardToGAS(url, { action: 'sync_all_siswa', siswa: loadSiswa(), absensi: loadSiswaAbsensi() }, 25000);
+      if (res && res.ok) updateAdminAutoSyncStatus('done', 'Siswa & Absensi tersimpan otomatis ke Google Sheet • ' + timeStr());
+      else updateAdminAutoSyncStatus('error', 'Gagal menyimpan otomatis Siswa ke Sheet.');
+    } else if (mod === 'alumni') {
+      const url = String(db.settings?.alumni_gas_url || '').trim();
+      if (!url) return;
+      updateAdminAutoSyncStatus('syncing', 'Menyinkronkan Data Alumni ke Google Sheet...');
+      const list = loadAlumni();
+      let res = await forwardToGAS(url, { action: 'sync_all_alumni', records: list }, 25000);
+      if (res && res.ok === false) {
+        res = await forwardToGAS(url, { action: 'replace_all', rows: list }, 25000);
+      }
+      if (res && res.ok) updateAdminAutoSyncStatus('done', 'Data Alumni tersimpan otomatis ke Google Sheet • ' + timeStr());
+      else updateAdminAutoSyncStatus('error', 'Gagal menyimpan otomatis Alumni ke Sheet.');
+    }
+  } catch (_) {
+    updateAdminAutoSyncStatus('error', 'Koneksi Google Sheet terganggu — akan dicoba lagi pada perubahan berikutnya.');
+  } finally {
+    _autoPushInFlight[mod] = false;
+  }
+}
+
 function autoSyncAllFromSheets() {
   try {
+    if (STATE.isAdmin) updateAdminAutoSyncStatus('syncing', 'Menarik data terbaru otomatis dari Google Sheet...');
     Promise.allSettled([
       autoPullUnifiedBundle(true),
       typeof mergePpdbRecordsFromSheet === 'function' ? mergePpdbRecordsFromSheet(true) : Promise.resolve(),
       autoSyncSiswaFromSheet(true),
       autoSyncPrestasiFromSheet(true),
       autoSyncKegiatanFromSheet(true),
-    ]);
+      autoSyncAlumniFromSheet(true),
+    ]).then(() => {
+      if (STATE.isAdmin) {
+        updateAdminAutoSyncStatus('done', 'Sinkron otomatis aktif • Terakhir cek ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
+      }
+    });
   } catch (_) {}
+}
+
+// Sinkronisasi latar belakang otomatis tiap 45 detik & saat tab dibuka kembali
+if (!window.__miAutoSyncBound) {
+  window.__miAutoSyncBound = true;
+  setInterval(() => {
+    if (STATE.isAdmin && document.visibilityState === 'visible') {
+      autoSyncAllFromSheets();
+    }
+  }, 45000);
+  window.addEventListener('focus', () => {
+    if (STATE.isAdmin && document.visibilityState === 'visible') {
+      autoSyncAllFromSheets();
+    }
+  });
 }
 
 async function loadAdminRegistrations(forceSheet = false) {
@@ -3678,6 +3960,8 @@ function selectAdminTab(id) {
     autoSyncPrestasiFromSheet(true);
   } else if (id === 'kegiatan' && typeof autoSyncKegiatanFromSheet === 'function') {
     autoSyncKegiatanFromSheet(true);
+  } else if (id === 'alumni' && typeof autoSyncAlumniFromSheet === 'function') {
+    autoSyncAlumniFromSheet(true);
   }
 }
 
@@ -3776,6 +4060,7 @@ function viewAdminDashboard() {
               <button type="button" onclick="adminLogout()" class="lg:hidden px-3 py-1.5 rounded-xl text-xs font-semibold border border-black/10 hover:bg-muted inline-flex items-center gap-1"><i data-lucide="log-out" class="w-3.5 h-3.5"></i> Keluar</button>
             </div>
           </div>
+          ${renderAdminAutoSyncBar(STATE.adminTab)}
           ${contentHTML}
         </div>
       </div>
@@ -3943,6 +4228,7 @@ function adminRegistrationsHTML() {
           </select>
         </div>
         <div class="flex items-center gap-2">
+          ${getModuleSheetUrl("ppdb") ? `<a href="${esc(getModuleSheetUrl("ppdb"))}" target="_blank" rel="noopener noreferrer" title="Buka Google Sheet PPDB" class="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white inline-flex items-center gap-1.5 shadow-xs"><i data-lucide="sheet" class="w-3.5 h-3.5"></i><span>Buka Sheet</span></a>` : ""}
           <button type="button" onclick="openPpdbShareModal()" title="Bagikan Link Formulir PPDB" class="px-3 py-2 rounded-xl text-xs font-semibold border border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1.5"><i data-lucide="share-2" class="w-3.5 h-3.5"></i><span>Bagikan Form</span></button>
           <button type="button" onclick="mergePpdbRecordsFromSheet(false)" title="Tarik pendaftar baru dari Google Sheet" class="px-3 py-2 rounded-xl text-xs font-semibold border border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100 inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="cloud-download" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Tarik Sheet</span></button>
           <button type="button" onclick="loadAdminRegistrations(true).then(()=>{render();})" title="Segarkan data lokal & Google Sheet" class="px-3 py-2 rounded-xl text-xs font-semibold border border-black/10 hover:bg-muted inline-flex items-center gap-1.5 cursor-pointer"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i><span class="hidden sm:inline">Segarkan</span></button>
@@ -4699,6 +4985,8 @@ const PRESTASI_RANKS = [
 const PRESTASI_DEFAULT_STATE = {
   settings: {
     sheetApiUrl: 'https://script.google.com/macros/s/AKfycbzxaRzNopK2C74vwelKw5Is7g_gd5fmVEuQGALkoB2z4vRY4tcm2FVQLHERkZuDSOJQDw/exec',
+    sheetUrl: 'https://docs.google.com/spreadsheets/d/1pW3-8NEdZKOm6g6A32fCI3VLS5WiFqHSyler94kuBKs/edit',
+    driveFolderUrl: 'https://drive.google.com/drive/folders/1Mtp0E3eLHq09ifE75pZr_4IJzONnHMnu',
     lastSync: '',
   },
   categories: [
@@ -4766,6 +5054,8 @@ function loadPrestasiState() {
         records: Array.isArray(parsed.records) ? parsed.records : JSON.parse(JSON.stringify(PRESTASI_DEFAULT_STATE.records))
       };
       if (!String(PRESTASI_MEM.settings.sheetApiUrl || '').trim()) PRESTASI_MEM.settings.sheetApiUrl = PRESTASI_DEFAULT_STATE.settings.sheetApiUrl;
+      if (!String(PRESTASI_MEM.settings.sheetUrl || '').trim()) PRESTASI_MEM.settings.sheetUrl = PRESTASI_DEFAULT_STATE.settings.sheetUrl;
+      if (!String(PRESTASI_MEM.settings.driveFolderUrl || '').trim()) PRESTASI_MEM.settings.driveFolderUrl = PRESTASI_DEFAULT_STATE.settings.driveFolderUrl;
       return PRESTASI_MEM;
     }
   } catch (e) {}
@@ -4779,6 +5069,7 @@ function savePrestasiState(ps) {
     localStorage.setItem(PRESTASI_STORAGE_KEY, JSON.stringify(ps));
   } catch (e) {}
   updateHeaderPendingBadge();
+  if (typeof scheduleModuleAutoPush === 'function') scheduleModuleAutoPush('prestasi');
 }
 
 function updateHeaderPendingBadge() {
@@ -9160,6 +9451,7 @@ function saveAlumniList(list) {
   } catch (e) {
     showToast('Gagal menyimpan data alumni: memori browser penuh.', 'error');
   }
+  if (typeof scheduleModuleAutoPush === 'function') scheduleModuleAutoPush('alumni');
 }
 
 function alumniAvatarHTML(r, cls = 'w-8 h-8') {
@@ -9497,7 +9789,7 @@ function downloadAlumniGasCode() {
 }
 
 async function syncAlumniFromSheet(notify = true) {
-  const url = String((STATE.settings && STATE.settings.alumni_sheet_url) || '').trim();
+  const url = String((STATE.settings && (STATE.settings.alumni_gas_url || STATE.settings.alumni_sheet_url)) || '').trim();
   if (!url) { if (notify) showToast('Isi & simpan URL Web App Apps Script Alumni terlebih dahulu.', 'error'); return; }
   try {
     const resp = await fetch(url + (url.includes('?') ? '&' : '?') + 't=' + Date.now());
@@ -10862,6 +11154,7 @@ function loadSiswa() {
 function saveSiswa(list) {
   SISWA_MEM = list;
   try { localStorage.setItem(SISWA_STORAGE_KEY, JSON.stringify(list)); } catch (e) {}
+  if (typeof scheduleModuleAutoPush === 'function') scheduleModuleAutoPush('siswa');
 }
 
 function loadSiswaAbsensi() {
@@ -10880,6 +11173,7 @@ function loadSiswaAbsensi() {
 function saveSiswaAbsensi(list) {
   SISWA_ABSENSI_MEM = list;
   try { localStorage.setItem(SISWA_ABSENSI_STORAGE_KEY, JSON.stringify(list)); } catch (e) {}
+  if (typeof scheduleModuleAutoPush === 'function') scheduleModuleAutoPush('siswa');
 }
 
 function loadSiswaAbsensiBatasJam() {
@@ -12140,6 +12434,7 @@ function loadKegiatanSchema() {
 
 function saveKegiatanSchema(schema) {
   localStorage.setItem(KEGIATAN_SCHEMA_KEY, JSON.stringify(Array.isArray(schema) ? schema : DEFAULT_KEGIATAN_SCHEMA));
+  if (typeof scheduleModuleAutoPush === 'function') scheduleModuleAutoPush('kegiatan');
 }
 
 function loadKegiatanRegs() {
@@ -12153,6 +12448,7 @@ function loadKegiatanRegs() {
 
 function saveKegiatanRegs(list) {
   localStorage.setItem(KEGIATAN_STORAGE_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+  if (typeof scheduleModuleAutoPush === 'function') scheduleModuleAutoPush('kegiatan');
 }
 
 function genKegiatanNo() {
